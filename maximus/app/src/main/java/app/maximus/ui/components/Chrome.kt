@@ -40,6 +40,14 @@ fun Hairline(modifier: Modifier = Modifier) {
     HorizontalDivider(modifier, color = MaterialTheme.colorScheme.outlineVariant)
 }
 
+/** Keeps existing callers of the old divider working with the current theme. */
+@Deprecated("Use Hairline for section dividers.", ReplaceWith("Hairline(modifier)"))
+@Suppress("UNUSED_PARAMETER")
+@Composable
+fun SteelRule(modifier: Modifier = Modifier, lozenge: Boolean = true) {
+    Hairline(modifier)
+}
+
 enum class Glyph { BACK, GEAR, PULSE, LOCK, PLUS, CHEVRON_LEFT, CHEVRON_RIGHT, STAR, STAR_FILLED, EYE, COPY, SHIELD, SEND, STOP, HISTORY, TRASH, REFRESH, PIN, CHIP,
     TODAY, CALENDAR, BOWL, BOOK, BAG, CHECK, BARBELL, CALCULATOR, FLASK, DICE
 }
