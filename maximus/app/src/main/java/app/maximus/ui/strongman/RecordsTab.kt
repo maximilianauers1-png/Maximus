@@ -146,7 +146,8 @@ private fun CurveCard(records: List<RepRecord>) {
         ResultLine(stringResource(R.string.sm_rec_curve_decay), "${fmt(100 * (1 - Math.exp(-k)), 2)} % ${stringResource(R.string.sm_rec_per_rep)}")
         ResultLine("R²", fmt(r2, 3))
         val maxRep = records.maxOf { it.reps }.coerceAtLeast(10)
-        ChartFrame(stringResource(R.string.sm_rec_curve_chart), "maximus-last-wiederholungs-kurve.png", modifier = Modifier.padding(top = 8.dp)) { hits, m, c ->
+        ChartFrame(stringResource(R.string.sm_rec_curve_chart), "maximus-last-wiederholungs-kurve", modifier = Modifier.padding(top = 8.dp),
+            subtitle = stringResource(R.string.sm_chart_axis_kg)) { hits, m, c ->
             val fx = (1..maxRep).map { it.toDouble() }
             val fy = fx.map { RecordBook.predict(fit, it.toInt()) }
             drawTrendChart(

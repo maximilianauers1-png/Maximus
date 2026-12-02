@@ -1,4 +1,4 @@
-MAXIMUS - Gesamtpaket (Version 0.11.3-p10, Datenbankversion 5)
+MAXIMUS - Gesamtpaket (Version 0.11.4-p10, Datenbankversion 5)
 
 Dieses Paket enthaelt das KOMPLETTE Projekt in einem Stueck. Es ersetzt alle
 frueheren Teilpakete (p2, p1-update, p3-update, ritterbild, p4-update,
@@ -22,10 +22,24 @@ So geht es:
 5. File > Sync Project with Gradle Files, dann Run. Der Gradle Wrapper ist
    enthalten. Fuer den Build werden JDK 25 und Android SDK Platform 37.0 verwendet.
 
-Hinweis zu Daten: Run kann eine vorhandene Installation mit demselben
-Signaturschluessel aktualisieren. Verwende moeglichst denselben Rechner, der
-die vorhandene App gebaut hat. Bei einem Signaturkonflikt zuerst eine
-Datensicherung exportieren.
+Vorhandene Installation aktualisieren:
+- Auf demselben Geraet die neue Version ueber die vorhandene App installieren,
+  mit demselben Signaturschluessel. Android behaelt dabei Daten und Schluessel.
+- Fuer Android Studio den vorhandenen Debug-Keystore weiterverwenden. Bei einem
+  Signaturkonflikt zuerst in der alten App unter Einstellungen > Datensicherung
+  eine .mxb-Datei exportieren und ausserhalb der App speichern.
+- Fuer ein neues Geraet oder eine frische Installation die .mxb-Datei in
+  Einstellungen > Datensicherung > Wiederherstellen auswaehlen und die
+  Passphrase eingeben. Die Wiederherstellung ersetzt die App-Daten.
+- Strongman-Logbuch und Programme, D&D-Charaktere, Ernaehrung und Einstellungen
+  sind in der Datenbankkopie enthalten. Fuer den Tresor vor dem Export entsperren
+  und ihn nach dem Import neu verknuepfen. KI-Modelldateien separat kopieren.
+
+NEU in 0.11.4: Kampfansicht, Trainingslogbuch und Diagramme
+- Lange Werte im D&D-Bogen bekommen mehr Platz. Kampf zeigt TP, RK, Initiative
+  sowie Schaden und Heilung oben. Das Zauberbuch bietet Suche und Filter.
+- Strongman: kompakteres Trainingslogbuch und ueberarbeitete Diagramme
+  mit besser lesbaren Achsen, Legenden, Messwertanzeige und PNG-Export.
 
 NEU in 0.11.3: Spieltisch fuer D&D
 - Schnellwuerfe mit W20-Modifikator, Vorteil und Nachteil. Formeln und Verlauf

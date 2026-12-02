@@ -22,10 +22,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import app.maximus.R
 import app.maximus.strongman.data.StrongmanRepository
 import app.maximus.strongman.domain.Arena
 import app.maximus.strongman.domain.ExerciseReport
@@ -91,7 +93,8 @@ fun SessionReportDialog(repository: StrongmanRepository, sessionDay: Long, sessi
                     }
                 }
                 if (report.tonnageHistory.size >= 2) item {
-                    ChartFrame("Volumen der letzten Trainingstage (heute in Gold)", "maximus-volumen-bericht", height = 200.dp) { hits, m, c ->
+                    ChartFrame("Volumen der letzten Trainingstage", "maximus-volumen-bericht", height = 200.dp,
+                        subtitle = stringResource(R.string.sm_chart_axis_volume)) { hits, m, c ->
                         drawBarChart(
                             hits, m, c,
                             report.tonnageHistory.map { fmtDay(it.first).substring(0, 5) },
@@ -135,7 +138,7 @@ private fun ExerciseReportCard(ex: ExerciseReport, name: String, day: Long) {
         if (ex.e1rmHistory.size >= 2) {
             val xs = ex.e1rmHistory.indices.map { it.toDouble() }
             val ys = ex.e1rmHistory.map { it.second }
-            ChartFrame("e1RM-Verlauf (letzte ${ex.e1rmHistory.size} Tage mit dieser Übung)", "maximus-e1rm-bericht", Modifier.padding(top = 8.dp), height = 180.dp) { hits, m, c ->
+            ChartFrame("e1RM-Verlauf (letzte ${ex.e1rmHistory.size} Tage mit dieser Übung)", "maximus-e1rm-bericht", Modifier.padding(top = 8.dp), height = 180.dp, subtitle = stringResource(R.string.sm_chart_axis_kg)) { hits, m, c ->
                 drawLineChart(
                     hits, m, c,
                     listOf(

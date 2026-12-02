@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Characters and monsters are stored as JSON so that the schema does not change with every rule addition. */
@@ -109,6 +111,7 @@ interface DndDao {
 @Singleton
 class DndRepository @Inject constructor(private val database: Lazy<MaximusDatabase>) {
     private val io = Dispatchers.IO
+    private val characterWrites = Mutex()
     private fun dao() = database.get().dndDao()
 
     companion object {
@@ -142,14 +145,19 @@ class DndRepository @Inject constructor(private val database: Lazy<MaximusDataba
     val monsters: Flow<List<DndMonsterEntity>> = flow { emitAll(dao().observeMonsters()) }.flowOn(io)
     val rolls: Flow<List<DndRollEntity>> = flow { emitAll(dao().observeRolls(HISTORY_LIMIT)) }.flowOn(io)
 
-    suspend fun character(id: Long) = withContext(io) { dao().character(id) }
+    suspend fun character(id: Long) = characterWrites.withLock { withContext(io) { dao().character(id) } }
     suspend fun monster(id: Long) = withContext(io) { dao().monster(id) }
 
-    suspend fun saveCharacter(id: Long, name: String, summary: String, payload: String): Long = withContext(io) {
-        val now = System.currentTimeMillis()
-        val old = if (id != 0L) dao().character(id) else null
-        if (old == null) dao().insertCharacter(DndCharacterEntity(name = name, summary = summary, payload = payload, createdAt = now, updatedAt = now))
-        else { dao().updateCharacter(old.copy(name = name, summary = summary, payload = payload, updatedAt = now)); old.id }
+    suspend fun saveCharacter(id: Long, name: String, summary: String, payload: String): Long = characterWrites.withLock {
+        withContext(io) {
+            val now = System.currentTimeMillis()
+            val old = if (id == 0L) null else dao().character(id)
+            if (old == null) dao().insertCharacter(DndCharacterEntity(name = name, summary = summary, payload = payload, createdAt = now, updatedAt = now))
+            else {
+                dao().updateCharacter(old.copy(name = name, summary = summary, payload = payload, updatedAt = now))
+                old.id
+            }
+        }
     }
 
     suspend fun saveMonster(id: Long, name: String, cr: Double, payload: String): Long = withContext(io) {
@@ -159,7 +167,7 @@ class DndRepository @Inject constructor(private val database: Lazy<MaximusDataba
         else { dao().updateMonster(old.copy(name = name, challengeRating = cr, payload = payload, updatedAt = now)); old.id }
     }
 
-    suspend fun deleteCharacter(id: Long) = withContext(io) { dao().deleteCharacter(id) }
+    suspend fun deleteCharacter(id: Long) = characterWrites.withLock { withContext(io) { dao().deleteCharacter(id) } }
     suspend fun deleteMonster(id: Long) = withContext(io) { dao().deleteMonster(id) }
 
     suspend fun addRoll(expression: String, label: String, total: Int, detail: String) = withContext(io) {

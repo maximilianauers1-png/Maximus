@@ -33,6 +33,8 @@ import app.maximus.strongman.domain.Analytics
 import app.maximus.strongman.domain.Regression
 import app.maximus.strongman.domain.WeekMath
 import app.maximus.ui.charts.ChartFrame
+import app.maximus.ui.charts.ChartKey
+import app.maximus.ui.charts.ChartLegend
 import app.maximus.ui.charts.drawBarChart
 import app.maximus.ui.charts.drawHeatmap
 import app.maximus.ui.charts.drawRadar
@@ -65,13 +67,18 @@ fun HistoryTab(repository: StrongmanRepository) {
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(Range.W4 to R.string.range_4w, Range.W12 to R.string.range_12w, Range.Y1 to R.string.range_1y, Range.ALL to R.string.range_all)
-                .forEach { (r, label) -> FilterChip(selected = range == r, onClick = { range = r }, label = { Text(stringResource(label)) }) }
+        SectionCard(stringResource(R.string.sm_chart_pick_range)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(Range.W4 to R.string.range_4w, Range.W12 to R.string.range_12w, Range.Y1 to R.string.range_1y, Range.ALL to R.string.range_all)
+                    .forEach { (r, label) -> FilterChip(selected = range == r, onClick = { range = r }, label = { Text(stringResource(label)) }) }
+            }
         }
         if (allSets.isEmpty()) {
             Text(stringResource(R.string.sm_history_empty))
             return@Column
+        }
+        if (sets.isEmpty()) {
+            app.maximus.ui.components.EmptyState(stringResource(R.string.sm_chart_no_range_data))
         }
         OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth()) {
             Text(chosen?.let { byId[it]?.displayName() } ?: stringResource(R.string.sm_pick_exercise))
@@ -83,22 +90,37 @@ fun HistoryTab(repository: StrongmanRepository) {
             val xs = daily.map { it.first.toDouble() }
             val ys = daily.map { it.second }
             val fit = Regression.fit(xs, ys)
-            if (fit == null) {
-                Text(stringResource(R.string.sm_trend_need_points, Regression.MIN_POINTS, daily.size), style = MaterialTheme.typography.bodySmall)
-            } else {
-                val x0 = xs.first()
-                val x1 = xs.last() + 14.0
-                val grid = (0..40).map { x0 + (x1 - x0) * it / 40.0 }
-                val slopePerWeek = fit.slope * 7.0
-                ChartFrame(stringResource(R.string.chart_e1rm_trend, fmt(slopePerWeek, 2)), "e1rm_trend") { hits, m, c ->
+            if (daily.isNotEmpty()) {
+                val grid = if (fit == null) emptyList() else {
+                    val first = xs.first()
+                    val last = xs.last() + 14.0
+                    (0..40).map { first + (last - first) * it / 40.0 }
+                }
+                val trendTitle = if (fit == null) stringResource(R.string.sm_chart_recent_e1rm)
+                    else stringResource(R.string.chart_e1rm_trend, fmt(fit.slope * 7.0, 2))
+                ChartFrame(
+                    trendTitle, "e1rm_trend",
+                    subtitle = stringResource(R.string.sm_chart_axis_kg),
+                    dataKey = range to chosen,
+                    legend = buildList {
+                        add(ChartLegend(stringResource(R.string.sm_chart_points_legend), ChartKey.POINT))
+                        if (fit != null) {
+                            add(ChartLegend(stringResource(R.string.sm_chart_fit_legend), ChartKey.RECORD))
+                            add(ChartLegend(stringResource(R.string.sm_chart_band_legend), ChartKey.BAND))
+                        }
+                    }
+                ) { hits, m, c ->
                     drawTrendChart(
                         hits, m, c, xs, ys,
                         daily.map { (d, v) -> "${fmtDay(d)}: ${fmt(v, 1)} kg" },
-                        grid, grid.map(fit::predict),
-                        grid.map { fit.predict(it) - fit.predictionHalfWidth(it) },
-                        grid.map { fit.predict(it) + fit.predictionHalfWidth(it) }
+                        grid, fit?.let { grid.map(it::predict) }.orEmpty(),
+                        fit?.let { model -> grid.map { model.predict(it) - model.predictionHalfWidth(it) } }.orEmpty(),
+                        fit?.let { model -> grid.map { model.predict(it) + model.predictionHalfWidth(it) } }.orEmpty()
                     ) { fmtDay(it.toLong()) }
                 }
+            }
+            if (fit == null && sets.isNotEmpty()) {
+                Text(stringResource(R.string.sm_trend_need_points, Regression.MIN_POINTS, daily.size), style = MaterialTheme.typography.bodySmall)
             }
         }
 
@@ -106,7 +128,8 @@ fun HistoryTab(repository: StrongmanRepository) {
         val weekly = Analytics.weeklyVolume(sets)
         if (weekly.isNotEmpty()) {
             val keys = weekly.keys.toList()
-            ChartFrame(stringResource(R.string.chart_weekly_volume), "weekly_volume") { hits, m, c ->
+            ChartFrame(stringResource(R.string.chart_weekly_volume), "weekly_volume",
+                subtitle = stringResource(R.string.sm_chart_axis_volume), dataKey = range) { hits, m, c ->
                 drawBarChart(
                     hits, m, c,
                     keys.map { fmtDay(WeekMath.mondayOfWeek(it)).substring(0, 5) },
@@ -120,7 +143,8 @@ fun HistoryTab(repository: StrongmanRepository) {
         val heat = Analytics.intensityHeatmap(sets)
         if (heat.isNotEmpty()) {
             val weeks = heat.keys.map { it.first }.distinct().sorted()
-            ChartFrame(stringResource(R.string.chart_intensity), "intensity_heatmap") { hits, m, c ->
+            ChartFrame(stringResource(R.string.chart_intensity), "intensity_heatmap",
+                subtitle = stringResource(R.string.sm_chart_axis_intensity), dataKey = range) { hits, m, c ->
                 drawHeatmap(
                     hits, m, c, weeks, weekdays,
                     value = { w, d -> heat[w to d]?.let { ((it - 0.5) / 0.5).coerceIn(0.0, 1.0) } },
@@ -148,7 +172,8 @@ fun HistoryTab(repository: StrongmanRepository) {
         val hist = Analytics.rpeHistogram(sets)
         if (hist.isNotEmpty()) {
             val keys = hist.keys.toList()
-            ChartFrame(stringResource(R.string.chart_rpe_distribution), "rpe_distribution") { hits, m, c ->
+            ChartFrame(stringResource(R.string.chart_rpe_distribution), "rpe_distribution",
+                subtitle = stringResource(R.string.sm_chart_axis_sets), dataKey = range) { hits, m, c ->
                 drawBarChart(
                     hits, m, c,
                     keys.map { fmt(it, 1) },
@@ -164,7 +189,7 @@ fun HistoryTab(repository: StrongmanRepository) {
             val rowIds = prs.map { it.exerciseId }.distinct().take(8)
             val rows = rowIds.map { byId[it]?.displayName() ?: "#$it" }
             val events = prs.filter { it.exerciseId in rowIds }
-            ChartFrame(stringResource(R.string.chart_pr_timeline), "pr_timeline", height = (60 + 36 * rows.size).dp) { hits, m, c ->
+            ChartFrame(stringResource(R.string.chart_pr_timeline), "pr_timeline", height = (60 + 44 * rows.size).dp, dataKey = range) { hits, m, c ->
                 drawTimeline(
                     hits, m, c, rows,
                     events.map { Triple(it.epochDay, rowIds.indexOf(it.exerciseId), it.isE1rmPr) },

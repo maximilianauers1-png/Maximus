@@ -364,7 +364,7 @@
     <string name="backup_passphrase">Passphrase</string>
     <string name="backup_passphrase_repeat">Passphrase wiederholen</string>
     <string name="backup_strength">Obergrenze der Entropie: %1$s bit, mindestens %2$d Zeichen</string>
-    <string name="backup_vault_locked">Der Tresor ist gesperrt. Entsperre ihn zuerst, damit die Sicherung auch den Tresorschlüssel enthält.</string>
+    <string name="backup_vault_locked">Beim Sichern aus diesem Zustand werden die Tresoreinträge ausgelassen. Entsperre den Tresor, um sie mitzusichern.</string>
     <string name="backup_export">Sichern</string>
     <string name="backup_import">Wiederherstellen</string>
     <string name="backup_exported">Sicherung geschrieben, einschließlich Tresorschlüssel.</string>
@@ -375,7 +375,7 @@
     <string name="backup_version">Die Sicherung hat Schemaversion %1$d, diese App erwartet %2$d.</string>
     <string name="backup_failed">Vorgang fehlgeschlagen (%1$s).</string>
     <string name="backup_restore_title">Sicherung wiederherstellen</string>
-    <string name="backup_restore_warning">Alle aktuellen Daten in der App werden durch den Inhalt der Sicherung ersetzt.</string>
+    <string name="backup_restore_warning">Die Sicherung ersetzt die aktuellen App-Daten. Für ein Update mit demselben Signaturschlüssel ist das Wiederherstellen nicht nötig.</string>
     <string name="backup_restore_confirm">Ersetzen</string>
 
     <!-- P3 nutrition + knight design -->

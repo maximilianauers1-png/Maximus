@@ -16,8 +16,8 @@ android {
         applicationId = "app.maximus"
         minSdk = 29
         targetSdk = 36
-        versionCode = 15
-        versionName = "0.11.3-p10"
+        versionCode = 16
+        versionName = "0.11.4-p10"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

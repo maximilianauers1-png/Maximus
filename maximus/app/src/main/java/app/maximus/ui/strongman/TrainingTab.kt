@@ -4,6 +4,7 @@ package app.maximus.ui.strongman
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,6 +21,8 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -40,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.maximus.R
 import app.maximus.strongman.data.LoggedSetInput
@@ -55,6 +60,10 @@ import app.maximus.strongman.domain.RecordBook
 import app.maximus.strongman.domain.Rpe
 import app.maximus.ui.components.Glyph
 import app.maximus.ui.components.GlyphButton
+import app.maximus.ui.components.GlyphIcon
+import app.maximus.ui.components.Hairline
+import app.maximus.ui.components.EmptyState
+import app.maximus.ui.components.PlateCard
 import java.time.LocalDate
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -66,6 +75,8 @@ fun TrainingTab(repository: StrongmanRepository, onUseSet: (Long) -> Unit) {
     var selectedId by rememberSaveable { mutableStateOf<Long?>(null) }
     val scope = rememberCoroutineScope()
     var newDay by rememberSaveable { mutableStateOf(LocalDate.now().toEpochDay()) }
+    var menu by remember { mutableStateOf<Long?>(null) }
+    var delete by remember { mutableStateOf<WorkoutSessionEntity?>(null) }
 
     val selected = sessions.firstOrNull { it.id == selectedId }
     if (selected != null) {
@@ -79,35 +90,82 @@ fun TrainingTab(repository: StrongmanRepository, onUseSet: (Long) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+            PlateCard {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GlyphIcon(Glyph.BARBELL, tint = MaterialTheme.colorScheme.primary, size = 25.dp)
+                        Text(stringResource(R.string.sm_log_heading), style = MaterialTheme.typography.headlineSmall)
+                    }
+                    if (sessions.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            LogMetric(stringResource(R.string.sm_log_count), sessions.size.toString(), Modifier.weight(1f))
+                            LogMetric(stringResource(R.string.sm_log_latest), fmtDay(sessions.first().epochDay), Modifier.weight(1f))
+                        }
+                        Hairline()
+                    }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         GlyphButton(Glyph.CHEVRON_LEFT, stringResource(R.string.sm_log_previous_day), { newDay -= 1 })
-                        Text(fmtDay(newDay), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        Text(fmtDay(newDay), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
                         GlyphButton(Glyph.CHEVRON_RIGHT, stringResource(R.string.sm_log_next_day), { newDay += 1 })
                     }
-                    Button(onClick = { scope.launch { selectedId = repository.createSession(newDay) } }, modifier = Modifier.fillMaxWidth()) {
-                        Text(stringResource(R.string.sm_session_new))
-                    }
+                    Button(
+                        onClick = { scope.launch { selectedId = repository.createSession(newDay) } },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) { Text(stringResource(R.string.sm_log_new_unit)) }
                 }
             }
         }
-        items(sessions, key = { it.id }) { s ->
-            Card(modifier = Modifier.fillMaxWidth().clickable { selectedId = s.id }) {
-                Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(stringResource(R.string.sm_session_title, fmtDay(s.epochDay)))
-                        if (s.note.isNotBlank()) {
-                            Text(s.note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        if (sessions.isEmpty()) item { EmptyState(stringResource(R.string.sm_log_empty)) }
+        items(sessions, key = { it.id }) { session ->
+            PlateCard(onClick = { selectedId = session.id }) {
+                Row(
+                    Modifier.padding(start = 16.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    GlyphIcon(Glyph.CALENDAR, tint = MaterialTheme.colorScheme.primary, size = 20.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.sm_session_title, fmtDay(session.epochDay)), style = MaterialTheme.typography.titleMedium)
+                        if (session.note.isNotBlank()) Text(session.note, style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                    }
+                    Box {
+                        GlyphButton(Glyph.GEAR, stringResource(R.string.sm_log_actions), { menu = session.id })
+                        DropdownMenu(expanded = menu == session.id, onDismissRequest = { menu = null }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.sm_session_repeat)) },
+                                onClick = { menu = null; scope.launch { selectedId = repository.duplicateSession(session.id, newDay, table) } }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
+                                onClick = { menu = null; delete = session }
+                            )
                         }
                     }
-                    TextButton(onClick = {
-                        scope.launch { selectedId = repository.duplicateSession(s.id, newDay, table) }
-                    }) { Text(stringResource(R.string.sm_session_repeat)) }
-                    TextButton(onClick = { scope.launch { repository.deleteSession(s.id) } }) { Text(stringResource(R.string.delete)) }
                 }
             }
         }
+    }
+    delete?.let { session ->
+        AlertDialog(
+            onDismissRequest = { delete = null },
+            title = { Text(stringResource(R.string.sm_log_delete_title)) },
+            text = { Text(stringResource(R.string.sm_log_delete_details)) },
+            confirmButton = {
+                TextButton(onClick = { delete = null; scope.launch { repository.deleteSession(session.id) } }) {
+                    Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { delete = null }) { Text(stringResource(R.string.cancel)) } }
+        )
+    }
+}
+
+@Composable
+private fun LogMetric(label: String, value: String, modifier: Modifier) {
+    Column(modifier.padding(vertical = 6.dp)) {
+        Text(value, style = MaterialTheme.typography.titleLarge.copy(fontFeatureSettings = "tnum"))
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

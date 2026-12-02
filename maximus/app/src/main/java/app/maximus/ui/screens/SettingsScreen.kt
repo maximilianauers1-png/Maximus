@@ -7,6 +7,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -65,6 +66,7 @@ fun SettingsScreen(onBack: () -> Unit, services: AppServices) {
             modifier = Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            BackupCard(services)
             DesignPicker(services.design)
             SectionCard(stringResource(R.string.settings_language)) {
                 LanguageChoice.entries.forEach { choice ->
@@ -95,7 +97,6 @@ fun SettingsScreen(onBack: () -> Unit, services: AppServices) {
                     }
                 }
             }
-            BackupCard(services)
         }
     }
 }
@@ -116,16 +117,27 @@ private fun BackupCard(services: AppServices) {
     var dialog by remember { mutableStateOf<BackupDialog?>(null) }
 
     val msgExported = stringResource(R.string.backup_exported)
+    val msgExportedPartial = stringResource(R.string.backup_exported_partial)
+    val msgVaultPreserved = stringResource(R.string.backup_restored_vault_preserved)
     val msgExportedNoKey = stringResource(R.string.backup_exported_no_key)
     val msgRestored = stringResource(R.string.backup_restored)
     val msgRestoredRelink = stringResource(R.string.backup_restored_relink)
+    val msgReenter = stringResource(R.string.backup_reenter_passphrase)
     val msgWrong = stringResource(R.string.backup_wrong_pass)
     val msgVersion = stringResource(R.string.backup_version)
     val msgFailed = stringResource(R.string.backup_failed)
 
     fun describe(r: BackupResult): String = when (r) {
-        is BackupResult.Exported -> if (r.includesVaultKey) msgExported else msgExportedNoKey
-        is BackupResult.Restored -> if (r.vaultNeedsRelink) msgRestoredRelink else msgRestored
+        is BackupResult.Exported -> when {
+            r.includesVaultKey -> msgExported
+            r.omittedVault -> msgExportedPartial
+            else -> msgExportedNoKey
+        }
+        is BackupResult.Restored -> when {
+            r.vaultNeedsRelink -> msgRestoredRelink
+            r.vaultPreserved -> msgVaultPreserved
+            else -> msgRestored
+        }
         BackupResult.WrongPassphrase -> msgWrong
         is BackupResult.IncompatibleVersion -> msgVersion.format(r.found, r.expected)
         is BackupResult.Failed -> msgFailed.format(r.reason)
@@ -133,6 +145,11 @@ private fun BackupCard(services: AppServices) {
 
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
         if (uri == null) { services.vaultSession.takeExportGrant()?.fill(0); return@rememberLauncherForActivityResult }
+        if (pass1.length < MIN_PASSPHRASE || pass1 != pass2) {
+            services.vaultSession.takeExportGrant()?.fill(0)
+            message = msgReenter
+            return@rememberLauncherForActivityResult
+        }
         busy = true
         val chars = pass1.toCharArray()
         scope.launch {
@@ -146,7 +163,7 @@ private fun BackupCard(services: AppServices) {
         if (uri != null) dialog = BackupDialog.Restore(uri)
     }
 
-    val vaultLocked = vaultState == VaultState.Locked
+    val vaultLocked = vaultState == VaultState.Locked || vaultState == VaultState.NeedsRelink || vaultState is VaultState.Unavailable
     val strong = pass1.length >= MIN_PASSPHRASE
     val match = pass1 == pass2
 
@@ -173,15 +190,22 @@ private fun BackupCard(services: AppServices) {
         if (vaultLocked) {
             Text(stringResource(R.string.backup_vault_locked), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+        Text(stringResource(R.string.backup_update_hint), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(top = 8.dp)) {
             Button(
-                enabled = !busy && strong && match && !vaultLocked,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                enabled = !busy && strong && match && vaultState != VaultState.Loading,
                 onClick = {
                     services.vaultSession.createExportGrant()
                     exporter.launch("maximus-${LocalDate.now()}.mxb")
                 }
             ) { Text(stringResource(R.string.backup_export)) }
-            OutlinedButton(enabled = !busy, onClick = { importer.launch(arrayOf("*/*")) }) { Text(stringResource(R.string.backup_import)) }
+            OutlinedButton(
+                enabled = !busy, onClick = { importer.launch(arrayOf("*/*")) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            ) { Text(stringResource(R.string.backup_import)) }
+            if (busy) Text(stringResource(R.string.backup_working), style = MaterialTheme.typography.bodySmall)
         }
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp)) }
     }
@@ -212,6 +236,7 @@ private fun BackupCard(services: AppServices) {
                         scope.launch {
                             val r = services.backup.restore(d.uri, chars)
                             chars.fill('\u0000')
+                            if (r is BackupResult.Restored) services.design.load()
                             message = describe(r); busy = false
                         }
                     }) { Text(stringResource(R.string.backup_restore_confirm)) }

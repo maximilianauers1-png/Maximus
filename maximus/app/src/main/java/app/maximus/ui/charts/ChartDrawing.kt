@@ -1,18 +1,27 @@
 package app.maximus.ui.charts
 
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import app.maximus.ui.theme.Inter
+import java.text.NumberFormat
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.sp
 import kotlin.math.PI
 import kotlin.math.abs
@@ -32,6 +41,7 @@ class Axis(private val d0: Double, private val d1: Double, private val p0: Float
 
 /** "Nice" tick values (1-2-5 series) spanning [lo, hi], Heckbert's algorithm. */
 fun niceTicks(lo: Double, hi: Double, count: Int = 5): List<Double> {
+    if (!lo.isFinite() || !hi.isFinite()) return listOf(0.0, 1.0)
     if (!(hi > lo)) return listOf(lo)
     fun nice(x: Double, round: Boolean): Double {
         val e = floor(log10(x))
@@ -41,16 +51,16 @@ fun niceTicks(lo: Double, hi: Double, count: Int = 5): List<Double> {
         return nf * 10.0.pow(e)
     }
     val range = nice(hi - lo, false)
-    val step = nice(range / (count - 1), true)
+    val step = nice(range / (count.coerceAtLeast(2) - 1), true)
+    if (!step.isFinite() || step <= 0.0) return listOf(lo, hi)
     val start = floor(lo / step) * step
     val end = ceil(hi / step) * step
-    val out = mutableListOf<Double>()
-    var v = start
-    while (v <= end + step * 0.5) { out += v; v += step }
-    return out
+    if (!start.isFinite() || !end.isFinite() || start + step <= start) return listOf(lo, hi)
+    val intervals = ((end - start) / step).roundToInt().coerceIn(1, 50)
+    return (0..intervals).map { start + step * it }
 }
 
-private val LABEL = TextStyle(fontSize = 10.sp)
+internal val CHART_LABEL = TextStyle(fontFamily = Inter, fontSize = 11.sp, fontFeatureSettings = "tnum")
 
 /** Gap between labels and the plot, and the outer safety margin, in dp (converted per density). */
 private val GAP = 4.dp
@@ -61,7 +71,8 @@ private val EDGE = 2.dp
  * would leave the drawing area. This is what prevents clipped axis labels on high-density screens.
  */
 fun DrawScope.label(m: TextMeasurer, text: String, at: Offset, color: Color, alignRight: Boolean = false, center: Boolean = false) {
-    val layout = m.measure(text, LABEL.copy(color = color))
+    val layout = m.measure(text, CHART_LABEL.copy(color = color), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        constraints = Constraints(maxWidth = size.width.toInt().coerceAtLeast(1)))
     val w = layout.size.width.toFloat()
     val h = layout.size.height.toFloat()
     val rawX = when {
@@ -75,13 +86,13 @@ fun DrawScope.label(m: TextMeasurer, text: String, at: Offset, color: Color, ali
 }
 
 private fun DrawScope.labelSize(m: TextMeasurer, text: String): Size {
-    val s = m.measure(text, LABEL).size
+    val s = m.measure(text, CHART_LABEL, maxLines = 1).size
     return Size(s.width.toFloat(), s.height.toFloat())
 }
 
 /** Tick label with as many decimals as the tick step needs (0.25 → "0.25", 50 → "50"). */
 fun formatTick(v: Double, step: Double = 1.0): String {
-    if (abs(v - Math.rint(v)) < 1e-9 && step >= 1.0) return v.toLong().toString()
+    if (abs(v - Math.rint(v)) < 1e-9 && step >= 1.0) return NumberFormat.getIntegerInstance().format(v.toLong())
     val decimals = if (step > 0) (-floor(log10(step))).toInt().coerceIn(0, 6) else 1
     return String.format(java.util.Locale.getDefault(), "%.${max(decimals, 1)}f", v)
 }
@@ -115,7 +126,33 @@ fun DrawScope.plotArea(m: TextMeasurer, c: ChartColors, yLo: Double, yHi: Double
 }
 
 /** y coordinate of the centre of an x-axis label line under [rect]. */
-private fun DrawScope.xLabelY(m: TextMeasurer, rect: Rect): Float = rect.bottom + GAP.toPx() + labelSize(m, "0").height / 2f
+internal fun DrawScope.xLabelY(m: TextMeasurer, rect: Rect): Float = rect.bottom + GAP.toPx() + labelSize(m, "0").height / 2f
+
+/** Keeps adjacent horizontal tick labels separate, reserving room for the last timestamp. */
+internal fun DrawScope.axisLabels(
+    m: TextMeasurer,
+    ticks: List<Pair<Float, String>>,
+    y: Float,
+    color: Color
+) {
+    if (ticks.isEmpty()) return
+    val gap = 7.dp.toPx()
+    var right = -gap
+    fun edge(x: Float, text: String): Float {
+        val width = labelSize(m, text).width
+        return (x - width / 2f).coerceIn(0f, (size.width - width).coerceAtLeast(0f))
+    }
+    val last = ticks.last()
+    val endLeft = edge(last.first, last.second)
+    ticks.forEachIndexed { index, (x, text) ->
+        val left = edge(x, text)
+        val next = left + labelSize(m, text).width + gap
+        if (left >= right && (index == 0 || index == ticks.lastIndex || next <= endLeft)) {
+            label(m, text, Offset(x, y), color, center = true)
+            right = next
+        }
+    }
+}
 
 /** Scatter + fitted line + shaded prediction band. */
 fun DrawScope.drawTrendChart(
@@ -138,20 +175,21 @@ fun DrawScope.drawTrendChart(
         fitX.forEachIndexed { i, x -> if (i == 0) band.moveTo(xAxis.map(x), yAxis.map(bandHi[i])) else band.lineTo(xAxis.map(x), yAxis.map(bandHi[i])) }
         for (i in fitX.indices.reversed()) band.lineTo(xAxis.map(fitX[i]), yAxis.map(bandLo[i]))
         band.close()
-        drawPath(band, c.band)
+        drawPath(band, Brush.verticalGradient(listOf(c.band, c.band.copy(alpha = 0.08f)), rect.top, rect.bottom))
         val line = Path()
         fitX.forEachIndexed { i, x -> if (i == 0) line.moveTo(xAxis.map(x), yAxis.map(fitY[i])) else line.lineTo(xAxis.map(x), yAxis.map(fitY[i])) }
-        drawPath(line, c.secondary, style = Stroke(width = 2.dp.toPx()))
+        drawPath(line, c.secondary, style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
     val r = 3.5.dp.toPx()
     xs.indices.forEach { i ->
         val p = Offset(xAxis.map(xs[i]), yAxis.map(ys[i]))
+        drawCircle(c.canvas, radius = r + 1.5.dp.toPx(), center = p)
         drawCircle(c.primary, radius = r, center = p)
         hits.add(p.x, p.y, pointLabels[i])
     }
-    val ly = xLabelY(m, rect)
-    label(m, xLabel(xLo), Offset(rect.left, ly), c.onSurface)
-    label(m, xLabel(xHi), Offset(rect.right, ly), c.onSurface, alignRight = true)
+    val ticks = if (xLo == xHi) listOf(xLo) else (0..4).map { xLo + (xHi - xLo) * it / 4.0 }
+    val labels = ticks.map { xAxis.map(it) to xLabel(it) }.distinctBy { it.second }
+    axisLabels(m, labels, xLabelY(m, rect), c.onSurface)
 }
 
 /** Vertical bars with category labels (every k-th label shown so that labels never overlap). */
@@ -164,17 +202,23 @@ fun DrawScope.drawBarChart(
     val (rect, yAxis) = plotArea(m, c, 0.0, max(1e-9, values.maxOrNull()!!))
     val n = values.size
     val slot = rect.width / n
-    val barW = slot * 0.7f
-    val widest = labels.maxOfOrNull { labelSize(m, it).width } ?: 0f
-    val every = max(1, ceil((widest + GAP.toPx() * 2) / slot).toInt())
-    val ly = xLabelY(m, rect)
-    values.forEachIndexed { i, v ->
+    val barW = (slot * 0.68f).coerceAtMost(36.dp.toPx())
+    val labelsAndPositions = values.mapIndexed { i, v ->
         val x = rect.left + i * slot + (slot - barW) / 2f
-        val top = yAxis.map(v)
-        drawRect(if (i == highlight) c.secondary else c.primary, topLeft = Offset(x, top), size = Size(barW, rect.bottom - top))
-        hits.add(x + barW / 2f, top, tooltips[i])
-        if (i % every == 0) label(m, labels[i], Offset(x + barW / 2f, ly), c.onSurface, center = true)
+        val top = yAxis.map(v).coerceIn(rect.top, rect.bottom)
+        val color = if (i == highlight) c.primary else c.secondary
+        val barHeight = rect.bottom - top
+        if (barHeight > 0) {
+            val radius = minOf(4.dp.toPx(), barW / 2f, barHeight / 2f)
+            drawRoundRect(
+                Brush.verticalGradient(listOf(color, color.copy(alpha = 0.34f)), rect.top, rect.bottom),
+                topLeft = Offset(x, top), size = Size(barW, barHeight), cornerRadius = CornerRadius(radius)
+            )
+        }
+        hits.addArea(Rect(x, top, x + barW, rect.bottom), tooltips[i])
+        (x + barW / 2f) to labels[i]
     }
+    axisLabels(m, labelsAndPositions, xLabelY(m, rect), c.onSurface)
 }
 
 /** Heatmap: rows = weekdays (0 = Monday), columns = weeks; value in [0, 1] maps to alpha. */
@@ -190,7 +234,7 @@ fun DrawScope.drawHeatmap(
     val left = edge + (rowLabels.maxOfOrNull { labelSize(m, it).width } ?: 0f) + gap
     val top = edge
     val bottom = size.height - edge - lineH - gap
-    val cellW = (size.width - left - edge) / columns.size
+    val cellW = ((size.width - left - edge) / columns.size).coerceAtLeast(0.01f)
     val cellH = (bottom - top) / 7f
     for (r in 0 until 7) label(m, rowLabels[r], Offset(edge, top + r * cellH + cellH / 2f), c.onSurface)
     columns.forEachIndexed { ci, week ->
@@ -198,20 +242,14 @@ fun DrawScope.drawHeatmap(
             val v = value(week, r)
             val topLeft = Offset(left + ci * cellW + 1f, top + r * cellH + 1f)
             val cell = Size(max(1f, cellW - 2f), max(1f, cellH - 2f))
-            if (v == null) {
-                drawRect(c.grid, topLeft, cell)
-            } else {
-                drawRect(c.primary.copy(alpha = (0.15f + 0.85f * v.toFloat().coerceIn(0f, 1f))), topLeft, cell)
-                hits.add(topLeft.x + cell.width / 2f, topLeft.y + cell.height / 2f, tooltip(week, r, v))
-            }
+            val rPx = minOf(3.dp.toPx(), cell.width / 3, cell.height / 3)
+            val color = if (v == null) c.grid else c.secondary.copy(alpha = 0.20f + 0.80f * v.toFloat().coerceIn(0f, 1f))
+            drawRoundRect(color, topLeft = topLeft, size = cell, cornerRadius = CornerRadius(rPx))
+            if (v != null) hits.addArea(Rect(topLeft, cell), tooltip(week, r, v))
         }
     }
-    val widest = columns.maxOfOrNull { labelSize(m, columnLabel(it)).width } ?: 0f
-    val every = max(1, ceil((widest + gap * 2) / cellW).toInt())
     val ly = bottom + gap + lineH / 2f
-    columns.forEachIndexed { ci, w ->
-        if (ci % every == 0) label(m, columnLabel(w), Offset(left + ci * cellW, ly), c.onSurface)
-    }
+    axisLabels(m, columns.mapIndexed { index, week -> left + (index + 0.5f) * cellW to columnLabel(week) }, ly, c.onSurface)
 }
 
 /** Radar (spider) chart; values are normalized to the largest axis. Labels are kept inside the canvas. */
@@ -272,19 +310,19 @@ fun DrawScope.drawTimeline(
     val inset = 8.dp.toPx()
     val x = Axis(xLo, if (xHi > xLo) xHi else xLo + 1, rect.left + inset, rect.right - inset)
     rows.forEachIndexed { i, name ->
-        val y = rect.top + i * rowH + rowH / 2f
+        val top = rect.top + i * rowH
+        val y = top + rowH * 0.70f
         drawLine(c.grid, Offset(rect.left, y), Offset(rect.right, y))
-        label(m, name, Offset(rect.left, rect.top + i * rowH + lineH / 2f), c.onSurface)
+        label(m, name, Offset(rect.left, top + lineH / 2f), c.onSurface)
     }
     val r = 4.dp.toPx()
     events.forEachIndexed { i, (day, row, e1rmPr) ->
-        val p = Offset(x.map(day.toDouble()), rect.top + row * rowH + rowH / 2f + lineH / 4f)
-        if (e1rmPr) drawCircle(c.primary, r, p) else drawCircle(c.tertiary, r, p, style = Stroke(width = 1.6.dp.toPx()))
+        val p = Offset(x.map(day.toDouble()), rect.top + (row + 0.70f) * rowH)
+        if (e1rmPr) drawCircle(c.primary, r, p) else drawCircle(c.secondary, r, p, style = Stroke(width = 1.6.dp.toPx()))
         hits.add(p.x, p.y, tooltips[i])
     }
-    val ly = xLabelY(m, rect)
-    label(m, xLabel(xLo), Offset(rect.left, ly), c.onSurface)
-    label(m, xLabel(xHi), Offset(rect.right, ly), c.onSurface, alignRight = true)
+    val ticks = listOf(xLo, (xLo + xHi) / 2.0, xHi).map { x.map(it) to xLabel(it) }.distinctBy { it.second }
+    axisLabels(m, ticks, xLabelY(m, rect), c.onSurface)
 }
 
 /** One curve of a line chart. [dashed] draws it dashed (e.g. a reference or second series). */
@@ -319,11 +357,12 @@ fun DrawScope.drawLineChart(
     val inset = if (series.any { it.markers }) 4.dp.toPx() else 0f
     val xAxis = Axis(xLo, xHi, rect.left + inset, rect.right - inset)
     val ly = xLabelY(m, rect)
-    xTicks.filter { it >= xLo - 1e-9 && it <= xHi + 1e-9 }.forEach { t ->
+    val labelledXTicks = xTicks.filter { it >= xLo - 1e-9 && it <= xHi + 1e-9 }.map { t ->
         val px = xAxis.map(t)
         drawLine(c.grid, Offset(px, rect.top), Offset(px, rect.bottom), strokeWidth = 1f)
-        label(m, xFormat?.invoke(t) ?: formatTick(t, xStep), Offset(px, ly), c.onSurface, center = true)
+        px to (xFormat?.invoke(t) ?: formatTick(t, xStep))
     }
+    axisLabels(m, labelledXTicks.distinctBy { it.second }, ly, c.onSurface)
     // Zero lines for orientation.
     if (yLo0 < 0 && yHi0 > 0) drawLine(c.onSurface.copy(alpha = 0.35f), Offset(rect.left, yAxis.map(0.0)), Offset(rect.right, yAxis.map(0.0)), strokeWidth = 1.5f)
     if (xLo < 0 && xHi > 0) drawLine(c.onSurface.copy(alpha = 0.35f), Offset(xAxis.map(0.0), rect.top), Offset(xAxis.map(0.0), rect.bottom), strokeWidth = 1.5f)
@@ -334,7 +373,7 @@ fun DrawScope.drawLineChart(
         var pen = false
         s.xs.indices.forEach { i ->
             val y = s.ys[i]
-            if (!y.isFinite() || y < yLo0 - (yHi0 - yLo0) * 4 || y > yHi0 + (yHi0 - yLo0) * 4) { pen = false; return@forEach }
+            if (!s.xs[i].isFinite() || !y.isFinite() || y < yLo0 - (yHi0 - yLo0) * 4 || y > yHi0 + (yHi0 - yLo0) * 4) { pen = false; return@forEach }
             val px = xAxis.map(s.xs[i])
             val py = yAxis.map(y).coerceIn(rect.top - 2 * rect.height, rect.bottom + 2 * rect.height)
             if (pen) path.lineTo(px, py) else path.moveTo(px, py)
@@ -343,7 +382,7 @@ fun DrawScope.drawLineChart(
             if (s.markers && py in rect.top..rect.bottom) drawCircle(s.color, 3.dp.toPx(), Offset(px, py))
         }
         if (s.connect) clipRect(rect.left, rect.top - 1f, rect.right, rect.bottom + 1f) {
-            drawPath(path, s.color, style = Stroke(width = stroke, pathEffect = if (s.dashed) dash else null))
+            drawPath(path, s.color, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round, pathEffect = if (s.dashed) dash else null))
         }
     }
 }

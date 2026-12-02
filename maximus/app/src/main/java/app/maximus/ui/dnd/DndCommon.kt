@@ -19,54 +19,86 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.maximus.ui.components.Hairline
+import kotlin.math.max
 
 /** Signed modifier, e.g. "+3" or "-1". */
 fun sign(v: Int): String = if (v >= 0) "+$v" else "$v"
 
 fun fmt1(v: Double): String = String.format(java.util.Locale.US, "%.1f", v)
 
-/**
- * Card with a title and a steel rule. Titles wrap instead of being cut, and the content column always
- * gets the full width, which is what keeps long rule text from colliding with values.
- */
+/** Readable section surface shared by the table, sheet, editor, and reference. */
 @Composable
 fun DndCard(title: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        shape = MaterialTheme.shapes.large,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-            Hairline(Modifier.padding(top = 2.dp, bottom = 10.dp))
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
+            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            Hairline(Modifier.padding(top = 8.dp, bottom = 8.dp))
             content()
         }
     }
 }
 
-/**
- * Label on the left, value on the right. The label takes the remaining width and wraps; the value is
- * right-aligned and never shrinks below its own content, so the two can never overlap.
- */
+/** Short facts share a baseline. Long labels or values each get the full available width. */
 @Composable
 fun StatRow(label: String, value: String, modifier: Modifier = Modifier, emphasise: Boolean = false) {
-    Row(modifier = modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.Top) {
-        Text(
-            label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f).padding(end = 12.dp)
-        )
-        Text(
-            value,
-            style = if (emphasise) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
-            color = if (emphasise) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.End
-        )
+    val colors = MaterialTheme.colorScheme
+    val styles = MaterialTheme.typography
+    Layout(
+        modifier = modifier.fillMaxWidth().padding(vertical = 5.dp).semantics(mergeDescendants = true) {},
+        content = {
+            Text(label, style = styles.bodyMedium, color = colors.onSurfaceVariant)
+            if (value.isNotBlank()) {
+                Text(
+                    value,
+                    style = if (emphasise) styles.titleMedium else styles.bodyMedium,
+                    color = if (emphasise) colors.primary else colors.onSurface
+                )
+            }
+        }
+    ) { children, constraints ->
+        val horizontalGap = 16.dp.roundToPx()
+        val verticalGap = 2.dp.roundToPx()
+        val left = children.first()
+        val right = children.getOrNull(1)
+        val oneLineWidth = left.maxIntrinsicWidth(Constraints.Infinity).toLong() +
+            (right?.maxIntrinsicWidth(Constraints.Infinity) ?: 0) + horizontalGap
+        val inline = right != null && oneLineWidth <= constraints.maxWidth
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val name = left.measure(loose)
+        val detail = right?.measure(loose)
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth
+            else max(constraints.minWidth, oneLineWidth.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+        if (inline && detail != null) {
+            val nameBaseline = name[FirstBaseline].takeIf { it >= 0 } ?: 0
+            val valueBaseline = detail[FirstBaseline].takeIf { it >= 0 } ?: 0
+            val baseline = max(nameBaseline, valueBaseline)
+            val nameY = baseline - nameBaseline
+            val valueY = baseline - valueBaseline
+            val height = max(nameY + name.height, valueY + detail.height)
+            layout(width, height.coerceIn(constraints.minHeight, constraints.maxHeight)) {
+                name.placeRelative(0, nameY)
+                detail.placeRelative(width - detail.width, valueY)
+            }
+        } else {
+            val height = name.height + if (detail == null) 0 else verticalGap + detail.height
+            layout(width, height.coerceIn(constraints.minHeight, constraints.maxHeight)) {
+                name.placeRelative(0, 0)
+                detail?.placeRelative(0, name.height + verticalGap)
+            }
+        }
     }
 }
 

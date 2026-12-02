@@ -108,6 +108,20 @@ data class CharacterBuild(
     fun levelOf(classKey: String): Int = classes.firstOrNull { it.classKey == classKey }?.level ?: 0
 }
 
+/** Applies damage to temporary HP first. Healing cannot increase HP beyond the character maximum. */
+fun CharacterBuild.adjustHitPoints(maxHp: Int, delta: Int): CharacterBuild {
+    val current = currentHp ?: maxHp
+    return if (delta < 0) {
+        val damage = -delta.toLong()
+        val absorbed = minOf(tempHp.toLong(), damage)
+        copy(currentHp = (current.toLong() - (damage - absorbed)).coerceAtLeast(0).toInt(),
+            tempHp = tempHp - absorbed.toInt())
+    } else {
+        val healed = minOf(current.toLong() + delta, maxHp.toLong())
+        copy(currentHp = maxOf(current.toLong(), healed).toInt())
+    }
+}
+
 data class SkillLine(val skill: Skill, val proficient: Boolean, val expert: Boolean, val halfProficient: Boolean, val bonus: Int)
 
 data class AttackLine(

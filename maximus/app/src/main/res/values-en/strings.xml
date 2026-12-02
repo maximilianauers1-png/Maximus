@@ -363,7 +363,7 @@
     <string name="backup_passphrase">Passphrase</string>
     <string name="backup_passphrase_repeat">Repeat passphrase</string>
     <string name="backup_strength">Entropy upper bound: %1$s bits, at least %2$d characters</string>
-    <string name="backup_vault_locked">The vault is locked. Unlock it first so the backup also contains the vault key.</string>
+    <string name="backup_vault_locked">The backup omits vault entries in this state. Unlock the vault to include them.</string>
     <string name="backup_export">Export</string>
     <string name="backup_import">Restore</string>
     <string name="backup_exported">Backup written, including the vault key.</string>
@@ -374,7 +374,7 @@
     <string name="backup_version">The backup has schema version %1$d, this app expects %2$d.</string>
     <string name="backup_failed">Operation failed (%1$s).</string>
     <string name="backup_restore_title">Restore backup</string>
-    <string name="backup_restore_warning">All current data in the app is replaced by the contents of the backup.</string>
+    <string name="backup_restore_warning">Restoring replaces current app data with the backup. An update signed with the same key does not require restoring.</string>
     <string name="backup_restore_confirm">Replace</string>
 
     <!-- P3 nutrition + knight design -->

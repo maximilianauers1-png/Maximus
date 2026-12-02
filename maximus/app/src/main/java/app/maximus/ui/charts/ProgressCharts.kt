@@ -2,15 +2,14 @@ package app.maximus.ui.charts
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.text.TextMeasurer
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import kotlin.math.max
 import kotlin.math.min
@@ -21,10 +20,8 @@ data class ProgPoint(val day: Long, val value: Double, val label: String, val sp
 /** Model curve sample: day, mean, half-width of the prediction band. */
 data class CurveSample(val day: Double, val mean: Double, val half: Double)
 
-private val SMALL = TextStyle(fontSize = 10.sp)
-
-private fun DrawScope.textH(m: TextMeasurer): Float = m.measure("0", SMALL).size.height.toFloat()
-private fun DrawScope.textW(m: TextMeasurer, s: String): Float = m.measure(s, SMALL).size.width.toFloat()
+private fun DrawScope.textH(m: TextMeasurer): Float = m.measure("0", CHART_LABEL).size.height.toFloat()
+private fun DrawScope.textW(m: TextMeasurer, s: String): Float = m.measure(s, CHART_LABEL).size.width.toFloat()
 
 /**
  * Calendar ticks between two epoch days: the month step (1, 2, 3, 6, 12, 24, 60) is the smallest that
@@ -89,12 +86,12 @@ fun DrawScope.drawProgression(
 
     // Calendar grid.
     val ly = rect.bottom + 4.dp.toPx() + textH(m) / 2f
-    for ((d, s) in dateTicks(m, xLo, xHi, rect.width)) {
-        val px = xAxis.map(d)
+    val calendar = dateTicks(m, xLo, xHi, rect.width).map { (day, text) ->
+        val px = xAxis.map(day)
         drawLine(c.grid, Offset(px, rect.top), Offset(px, rect.bottom), strokeWidth = 1f)
-        // A label that would reach under the y-axis labels is left out (its grid line stays).
-        if (px - textW(m, s) / 2f >= rect.left - 2.dp.toPx()) label(m, s, Offset(px, ly), c.onSurface, center = true)
+        px to text
     }
+    axisLabels(m, calendar, ly, c.onSurface)
 
     clipRect(rect.left, rect.top, rect.right, rect.bottom) {
         if (curve.size >= 2) {
@@ -105,7 +102,7 @@ fun DrawScope.drawProgression(
             }
             for (i in curve.indices.reversed()) band.lineTo(xAxis.map(curve[i].day), yAxis.map((curve[i].mean - curve[i].half).coerceAtLeast(clampLo)))
             band.close()
-            drawPath(band, c.band)
+            drawPath(band, Brush.verticalGradient(listOf(c.band, c.band.copy(alpha = 0.07f)), rect.top, rect.bottom))
             val past = Path(); val future = Path()
             var pStarted = false; var fStarted = false
             for (s in curve) {
@@ -176,11 +173,12 @@ fun DrawScope.drawDistribution(
     drawLine(c.grid, Offset(rect.left, rect.bottom), Offset(rect.right, rect.bottom), strokeWidth = 1f)
     val ticks = niceTicks(xLo, xHi, 6).filter { it in xLo..xHi }
     val step = if (ticks.size > 1) ticks[1] - ticks[0] else 1.0
-    for (t in ticks) {
+    val labelledTicks = ticks.map { t ->
         val px = x.map(t)
         drawLine(c.grid, Offset(px, rect.bottom), Offset(px, rect.bottom + 3.dp.toPx()))
-        label(m, formatTick(t, step), Offset(px, rect.bottom + 4.dp.toPx() + lineH / 2f), c.onSurface, center = true)
+        px to formatTick(t, step)
     }
+    axisLabels(m, labelledTicks, rect.bottom + 4.dp.toPx() + lineH / 2f, c.onSurface)
     val full = Path(); val left = Path()
     density.forEachIndexed { i, (kx, f) ->
         val px = x.map(kx); val py = y.map(f)
@@ -192,7 +190,7 @@ fun DrawScope.drawDistribution(
     val fAtV = density.minBy { kotlin.math.abs(it.first - value) }.second
     left.lineTo(vx, y.map(fAtV)); left.lineTo(vx, rect.bottom); left.close()
     clipRect(rect.left, rect.top - 2f, rect.right, rect.bottom) {
-        drawPath(left, c.primary.copy(alpha = 0.35f))
+        drawPath(left, Brush.verticalGradient(listOf(c.secondary.copy(alpha = 0.52f), c.secondary.copy(alpha = 0.12f)), rect.top, rect.bottom))
         drawPath(full, c.onSurface.copy(alpha = 0.75f), style = Stroke(width = 1.8.dp.toPx()))
         for ((tk, _) in tiers) if (tk in xLo..xHi) {
             val px = x.map(tk)

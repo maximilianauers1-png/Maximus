@@ -33,8 +33,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.maximus.R
 import app.maximus.strongman.data.ExerciseEntity
 import app.maximus.strongman.data.StrongmanRepository
 import app.maximus.strongman.domain.CurveModel
@@ -42,6 +44,8 @@ import app.maximus.strongman.domain.HistoricRecord
 import app.maximus.strongman.domain.StandardLift
 import app.maximus.strongman.domain.StrengthCurve
 import app.maximus.ui.charts.ChartFrame
+import app.maximus.ui.charts.ChartKey
+import app.maximus.ui.charts.ChartLegend
 import app.maximus.ui.charts.CurveSample
 import app.maximus.ui.charts.ProgPoint
 import app.maximus.ui.charts.drawProgression
@@ -155,7 +159,22 @@ private fun CurveCard(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(6, 12, 24, 36).forEach { m -> FilterChip(horizon == m, { onHorizon(m) }, label = { Text("+$m Mon.") }) }
         }
-        ChartFrame("e1RM über die Jahre", "maximus-progression", height = 260.dp) { hits, m, c ->
+        ChartFrame(
+            stringResource(R.string.sm_chart_progression_title), "maximus-progression", height = 260.dp,
+            subtitle = stringResource(R.string.sm_chart_axis_kg),
+            dataKey = title to horizon,
+            legend = buildList {
+                add(ChartLegend(stringResource(R.string.sm_chart_points_legend), ChartKey.POINT))
+                if (envelope.size >= 2) add(ChartLegend(stringResource(R.string.sm_chart_legend_record), ChartKey.RECORD))
+                if (daily.any { it.historic }) add(ChartLegend(stringResource(R.string.sm_chart_legend_historic), ChartKey.RING))
+                if (curve.isNotEmpty()) {
+                    add(ChartLegend(stringResource(R.string.sm_chart_legend_model), ChartKey.LINE))
+                    add(ChartLegend(stringResource(R.string.sm_chart_legend_future), ChartKey.FORECAST))
+                    add(ChartLegend(stringResource(R.string.sm_chart_band_legend), ChartKey.BAND))
+                }
+                if (target != null) add(ChartLegend(stringResource(R.string.sm_chart_legend_target), ChartKey.TARGET))
+            }
+        ) { hits, m, c ->
             drawProgression(
                 hits, m, c,
                 points = daily.map { p ->

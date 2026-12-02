@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import app.maximus.R
 import app.maximus.dnd.data.DndCharacterEntity
 import app.maximus.dnd.data.DndRepository
+import app.maximus.dnd.data.DndCodec
+import app.maximus.dnd.domain.CharacterBuilder
 import app.maximus.dnd.domain.DiceParser
 import app.maximus.dnd.domain.DiceRoller
 import app.maximus.dnd.domain.Initiative
@@ -175,7 +177,12 @@ fun TableTab(
                     TextButton(onClick = onOpenCharacters) { Text(stringResource(R.string.dnd_nav_characters)) }
                 } else {
                     CharacterMenu(characters, character.name, onSelected = { selectedId = it.id })
-                    BodyText(character.summary, muted = true)
+                    val sheet = remember(character.id, character.payload) {
+                        CharacterBuilder.build(DndCodec.decodeCharacter(character.payload))
+                    }
+                    BodyText(sheet.classLine, muted = true)
+                    BodyText(stringResource(R.string.dnd_table_vitals, sheet.build.currentHp ?: sheet.maxHp,
+                        sheet.maxHp, sheet.armorClass, sign(sheet.initiative)))
                     OutlinedButton(onClick = { onOpenCharacter(character.id) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                         Text(stringResource(R.string.dnd_sheet_open_combat))
                     }

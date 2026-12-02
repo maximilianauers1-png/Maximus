@@ -189,8 +189,9 @@ fun InitiativeTab(
             onRemove = { editingId = null; change { it.remove(entry.id) } }
         )
     }
-    initiative.combatants.firstOrNull { it.id == hpId }?.let { entry ->
-        HpDialog(entry, onDismiss = { hpId = null }, onApply = { delta ->
+    initiative.combatants.firstOrNull { it.id == hpId && it.maxHp != null }?.let { entry ->
+        val maxHp = checkNotNull(entry.maxHp)
+        HpDialog(entry.name, entry.hp ?: maxHp, maxHp, onDismiss = { hpId = null }, onApply = { delta ->
             hpId = null
             change { state -> state.change(entry.id) { it.changeHp(delta) } }
         })
@@ -285,16 +286,23 @@ private fun CombatantDialog(
 }
 
 @Composable
-internal fun HpDialog(entry: Combatant, onDismiss: () -> Unit, onApply: (Int) -> Unit) {
-    var amount by rememberSaveable(entry.id) { mutableStateOf("") }
+internal fun HpDialog(
+    name: String,
+    hp: Int,
+    maxHp: Int,
+    onDismiss: () -> Unit,
+    onApply: (Int) -> Unit,
+    tempHp: Int = 0
+) {
+    var amount by rememberSaveable(name) { mutableStateOf("") }
     val value = amount.trim().toIntOrNull()?.takeIf { it > 0 }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(entry.name) },
+        title = { Text(name) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val maximum = entry.maxHp
-                if (maximum != null) Text(stringResource(R.string.dnd_combat_hp, entry.hp ?: maximum, maximum))
+                Text(stringResource(R.string.dnd_combat_hp, hp, maxHp))
+                if (tempHp > 0) Text(stringResource(R.string.dnd_vitals_temp, tempHp))
                 NumberField(stringResource(R.string.dnd_combat_amount), amount, { amount = it },
                     modifier = Modifier.fillMaxWidth(), integer = true)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

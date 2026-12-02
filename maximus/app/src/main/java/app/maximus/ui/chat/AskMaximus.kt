@@ -41,6 +41,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.maximus.chat.data.ChatService
 import app.maximus.chat.domain.ChatController
@@ -65,7 +67,16 @@ data class AskRequest(
 )
 
 @Composable
-fun AskMaximusButton(onClick: () -> Unit, label: String = "Maximus") {
+fun AskMaximusButton(onClick: () -> Unit, label: String = "Maximus", compact: Boolean = false) {
+    if (compact) {
+        androidx.compose.material3.IconButton(
+            onClick = onClick,
+            modifier = Modifier.semantics { contentDescription = label }
+        ) {
+            MaximusAvatar(26.dp, border = MaterialTheme.colorScheme.outlineVariant)
+        }
+        return
+    }
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.padding(end = 6.dp).clip(RoundedCornerShape(50))

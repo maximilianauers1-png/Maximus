@@ -294,6 +294,7 @@ app/src/test/java/app/maximus/core/security/AeadEnvelopeTest.kt
 app/src/test/java/app/maximus/core/security/SqlCipherKeyFormatTest.kt
 app/src/test/java/app/maximus/dnd/domain/BuildGuidesTest.kt
 app/src/test/java/app/maximus/dnd/domain/CharacterTest.kt
+app/src/test/java/app/maximus/dnd/domain/CharacterVitalsTest.kt
 app/src/test/java/app/maximus/dnd/domain/DiceTest.kt
 app/src/test/java/app/maximus/dnd/domain/InitiativeTest.kt
 app/src/test/java/app/maximus/dnd/domain/MonsterTest.kt
