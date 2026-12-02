@@ -71,6 +71,12 @@ enum class StandardLift(val title: String, val short: String, val seedKeys: List
     STONE("Atlas Stone", "Stein", listOf("atlas_stone_over_bar", "atlas_stone_platform")),
     TOTAL("SBD-Total", "Total", emptyList());
 
+    val progressionGoalKg: Double? get() = when (this) {
+        DEADLIFT -> 400.0
+        LOG -> 180.0
+        else -> null
+    }
+
     companion object {
         val singles: List<StandardLift> = entries.filter { it != TOTAL }
         fun forSeedKey(key: String?): StandardLift? = key?.let { k -> singles.firstOrNull { k in it.seedKeys } }

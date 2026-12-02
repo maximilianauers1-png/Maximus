@@ -168,4 +168,9 @@
     <string name="sm_chart_progression_title">1RM-Entwicklung</string>
     <string name="sm_chart_axis_intensity">Anteil am bisherigen 1RM</string>
     <string name="backup_reenter_passphrase">Gib zum Sichern die Passphrase erneut ein.</string>
+    <string name="sm_projection_min_windows">Für eine Prognose sind Daten aus mindestens %1$d verschiedenen Vierwochenfenstern nötig.</string>
+    <string name="sm_projection_observed">Ziel im Log erreicht</string>
+    <string name="sm_projection_open">Innerhalb von drei Jahren offen</string>
+    <string name="sm_projection_model_note">Die Prognose verwendet abnehmende Zuwächse. Sie basiert auf deinen bisherigen Leistungen.</string>
+    <string name="sm_chart_historical_trend">Historischer 1RM-Trend (%1$s kg/Woche)</string>
 </resources>

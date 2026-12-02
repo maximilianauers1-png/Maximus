@@ -64,10 +64,9 @@ fun ArenaProgressionTab(repository: StrongmanRepository) {
     var customId by rememberSaveable { mutableStateOf<Long?>(null) }
     var picking by remember { mutableStateOf(false) }
     var horizon by rememberSaveable { mutableIntStateOf(12) }
-    var targetText by rememberSaveable { mutableStateOf("") }
     var editing by remember { mutableStateOf<HistoricRecord?>(null) }
 
-    val liftsWithData = remember(d) { StandardLift.singles.filter { l -> d.idsFor(l).isNotEmpty() && d.events.any { it.lift == l } } }
+    val liftsWithData = remember(d) { StandardLift.singles.filter { l -> d.idsFor(l).isNotEmpty() && (l.progressionGoalKg != null || d.events.any { it.lift == l }) } }
     val lift = if (customId != null) null else (liftsWithData.firstOrNull { it.name == liftName } ?: liftsWithData.firstOrNull())
     val ids: Set<Long> = customId?.let { setOf(it) } ?: lift?.let { d.idsFor(it) } ?: emptySet()
     val title = customId?.let { d.nameOf(it) } ?: lift?.title ?: "Übung"
@@ -76,7 +75,10 @@ fun ArenaProgressionTab(repository: StrongmanRepository) {
     val envelope = remember(points) { StrengthCurve.envelope(points) }
     val fit = remember(points) { StrengthCurve.fit(points) }
     val best = envelope.lastOrNull()?.e1rm
-    val target = parseDecimal(targetText) ?: best?.let { Math.ceil(it * 1.05 / 2.5) * 2.5 }
+    val defaultTarget = (lift ?: customId?.let(d.liftOf))?.progressionGoalKg
+        ?: best?.let { Math.ceil(it * 1.05 / 2.5) * 2.5 }
+    var targetText by rememberSaveable(lift, customId) { mutableStateOf("") }
+    val target = if (targetText.isBlank()) defaultTarget else parseDecimal(targetText)?.takeIf { it > 0.0 }
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -114,9 +116,9 @@ fun ArenaProgressionTab(repository: StrongmanRepository) {
             SectionCard("Das Modell") {
                 Hint(
                     "Daten: bestes e1RM je 28-Tage-Fenster (Training + Rekordbuch) – das schätzt, was du damals konntest, statt leichte Tage zu mitteln. " +
-                        "Modelle (t in Jahren): linear y = a + bt; logarithmisch y = a + b·ln(1 + t/τ); Sättigung y = a − b·e^(−kt) mit Plateau a. " +
+                        "Logarithmische Kurve und Sättigungsmodell bilden abnehmende Zuwächse ab. Die Daten bestimmen ihre Gewichtung. " +
                         "τ und k per Gitter-Suche, a und b per kleinste Quadrate. Gewichtung per AICc: wᵢ = e^(−Δᵢ/2)/Σⱼe^(−Δⱼ/2). " +
-                        "Band: 95 %-Prognoseintervall mit Bucklands Modellmittel-Varianz und t-Quantil. Gold: Rekordtreppe, Ringe: Rekordbuch."
+                        "Das modellbasierte Prognoseband wird an der sichtbaren Skala begrenzt. Blau markiert die Rekordtreppe, Ringe markieren historische Rekorde."
                 )
                 Hint("Prognosen sind Fortschreibungen deiner Vergangenheit – Trainingsumstellungen, Verletzungen oder Gewichtsklassenwechsel kann kein Modell sehen.",
                     MaterialTheme.colorScheme.tertiary)
@@ -152,7 +154,10 @@ private fun CurveCard(
         fit?.let { f ->
             val start = f.day0.toDouble()
             val end = maxOf(today.toDouble(), f.lastDay.toDouble()) + horizon * 30.44
-            (0..90).map { i -> val x = start + (end - start) * i / 90; CurveSample(x, f.predict(x), f.halfWidth(x)) }
+            val days = (0..120).map { i -> start + (end - start) * i / 120 } + f.lastDay.toDouble()
+            days.filter { it in start..end }.distinct().sorted().map { x ->
+                CurveSample(x, f.predict(x), f.halfWidth(x))
+            }
         } ?: emptyList()
     }
     SectionCard("Progression · $title") {
@@ -183,10 +188,12 @@ private fun CurveCard(
                 envelope = envelope.map { ProgPoint(it.epochDay, it.e1rm, "") },
                 curve = curve,
                 today = today,
-                target = target
+                target = target,
+                forecastFrom = fit?.lastDay ?: today
             )
         }
         NumberField("Zielgewicht (e1RM)", targetText, onTarget, Modifier.fillMaxWidth(), suffix = "kg")
+        if (targetText.isBlank() && target != null) Hint("Ziel im Diagramm: ${fmtKg(target)} kg")
         if (fit == null) {
             Hint("Für Kurve und Prognose braucht es Daten aus mindestens ${StrengthCurve.MIN_BINS} verschiedenen 4-Wochen-Fenstern.")
             return@SectionCard
@@ -199,17 +206,18 @@ private fun CurveCard(
         }
         fit.plateau?.let { ResultLine("Plateau-Schätzung (Sättigungsmodell)", "${fmt(it, 1)} kg") }
         if (target != null) {
-            val mean = fit.dayReaching(target, 0)
-            val early = fit.dayReaching(target, 1)
-            val late = fit.dayReaching(target, -1)
-            ResultLine("Ziel ${fmtKg(target)} kg erreicht", mean?.let { fmtDay(it) } ?: "nicht in 10 Jahren")
-            if (mean != null) ResultLine("Spanne (95 %)", "${early?.let { fmtDay(it) } ?: "—"} … ${late?.let { fmtDay(it) } ?: "offen"}")
+            val observed = envelope.firstOrNull { it.e1rm >= target }
+            if (observed != null) {
+                ResultLine("Ziel im Log erreicht", fmtDay(observed.epochDay))
+            } else {
+                val mean = fit.dayReaching(target, horizonDays = (horizon * 30.44).toInt(), fromDay = today)
+                ResultLine("Prognose für ${fmtKg(target)} kg", mean?.let(::fmtDay) ?: "im gewählten Zeitraum offen")
+            }
         }
         Text("Modellgewichte (AICc)", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
         fit.models.sortedByDescending { it.weight }.forEach { mdl ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(mdl.model.title + when (mdl.model) {
-                    CurveModel.LINEAR -> ""
                     CurveModel.LOGARITHMIC -> " (τ = ${fmt(mdl.shape, 2)} J)"
                     CurveModel.SATURATING -> " (k = ${fmt(mdl.shape, 2)}/J)"
                 }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)

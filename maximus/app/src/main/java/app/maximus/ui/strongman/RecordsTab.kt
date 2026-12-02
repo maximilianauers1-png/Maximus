@@ -34,7 +34,8 @@ import app.maximus.strongman.domain.Consistency
 import app.maximus.strongman.domain.EventMode
 import app.maximus.strongman.domain.EventSet
 import app.maximus.strongman.domain.RecordBook
-import app.maximus.strongman.domain.RecordProjection
+import app.maximus.strongman.domain.StrengthCurve
+import app.maximus.strongman.domain.StandardLift
 import app.maximus.strongman.domain.RepRecord
 import app.maximus.strongman.domain.TrainingLoad
 import app.maximus.ui.charts.ChartFrame
@@ -47,6 +48,7 @@ import java.time.LocalDate
 fun RecordsTab(repository: StrongmanRepository) {
     val exercises by repository.exercises.collectAsState(initial = emptyList())
     val sets by repository.allSets.collectAsState(initial = emptyList<AnalyticsSet>())
+    val historic by repository.historic.collectAsState(initial = emptyList())
     val events by repository.eventSets.collectAsState(initial = emptyList<EventSet>())
     var selected by rememberSaveable { mutableStateOf<Long?>(null) }
     val today = remember { LocalDate.now().toEpochDay() }
@@ -76,7 +78,9 @@ fun RecordsTab(repository: StrongmanRepository) {
         item { RecordListCard(rec.byReps, rec.totalSets, rec.totalReps, rec.totalVolume) }
         if (rec.events.isNotEmpty()) item { EventRecordCard(rec.events) }
         if (rec.byReps.size >= 3) item { CurveCard(rec.byReps) }
-        item { ProjectionCard(sets, id, today) }
+        item {
+            ProjectionCard(sets, historic, id, today, StandardLift.forSeedKey(exercises.firstOrNull { it.id == id }?.seedKey)?.progressionGoalKg)
+        }
     }
 }
 
@@ -163,39 +167,41 @@ private fun CurveCard(records: List<RepRecord>) {
 }
 
 @Composable
-private fun ProjectionCard(sets: List<AnalyticsSet>, exerciseId: Long, today: Long) {
-    val daily = remember(sets, exerciseId) { Analytics.dailyBestE1rm(sets, exerciseId) }
+private fun ProjectionCard(
+    sets: List<AnalyticsSet>,
+    historic: List<app.maximus.strongman.domain.HistoricRecord>,
+    exerciseId: Long,
+    today: Long,
+    goalKg: Double?
+) {
+    val points = remember(sets, historic, exerciseId) { StrengthCurve.points(sets, historic, setOf(exerciseId)) }
+    val fit = remember(points) { StrengthCurve.fit(points) }
     var targetText by rememberSaveable(exerciseId) { mutableStateOf("") }
-    val best = daily.maxOfOrNull { it.second } ?: 0.0
-    val target = parseDecimal(targetText) ?: (Math.ceil(best * 1.05 / 5) * 5)
-    val projection = remember(daily, target) { RecordProjection.project(daily, target) }
+    val best = points.maxOfOrNull { it.e1rm }
+    val fallback = goalKg ?: best?.let { Math.ceil(it * 1.05 / 5) * 5 }
+    val target = if (targetText.isBlank()) fallback else parseDecimal(targetText)?.takeIf { it > 0.0 }
 
     SectionCard(stringResource(R.string.sm_rec_projection)) {
         NumberField(stringResource(R.string.sm_rec_target), targetText, { targetText = it }, suffix = "kg")
-        if (targetText.isBlank()) {
-            Text(stringResource(R.string.sm_rec_target_default, fmt(target, 1)), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (targetText.isBlank() && target != null) {
+            Text(stringResource(R.string.sm_rec_target_default, fmt(target, 1)), style = MaterialTheme.typography.bodySmall)
         }
-        if (projection == null) {
-            Text(stringResource(R.string.sm_rec_projection_needs_data), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (fit == null) {
+            Text(stringResource(R.string.sm_projection_min_windows, StrengthCurve.MIN_BINS), style = MaterialTheme.typography.bodySmall)
             return@SectionCard
         }
-        ResultLine(stringResource(R.string.sm_rec_slope), "${fmt(projection.slopePerWeek, 3)} ± ${fmt(projection.sigma, 3)} kg")
-        ResultLine("R²", fmt(projection.r2, 3))
-        ResultLine(stringResource(R.string.sm_rec_points), "${projection.n}")
-        val days = projection.daysToTarget
-        if (days == null || days < 0) {
-            Text(stringResource(R.string.sm_rec_no_eta), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
-        } else {
-            ResultLine(stringResource(R.string.sm_rec_eta), fmtDay(today + days.toLong()))
-            val lo = projection.daysToTargetLow
-            val hi = projection.daysToTargetHigh
-            if (lo != null && hi != null && hi >= lo) {
-                ResultLine(stringResource(R.string.sm_rec_eta_interval), "${fmtDay(today + lo.toLong())} … ${fmtDay(today + hi.toLong())}")
+        ResultLine(stringResource(R.string.sm_rec_points), fit.n.toString())
+        if (target != null) {
+            val actual = points.firstOrNull { it.e1rm >= target }
+            if (actual != null) {
+                ResultLine(stringResource(R.string.sm_projection_observed), fmtDay(actual.epochDay))
             } else {
-                Text(stringResource(R.string.sm_rec_eta_open), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                val estimate = fit.dayReaching(target, fromDay = today)
+                ResultLine(stringResource(R.string.sm_rec_eta), estimate?.let(::fmtDay)
+                    ?: stringResource(R.string.sm_projection_open))
             }
         }
-        Text(stringResource(R.string.sm_rec_projection_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.sm_projection_model_note), style = MaterialTheme.typography.bodySmall)
     }
 }
 

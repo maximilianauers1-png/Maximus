@@ -93,11 +93,11 @@ fun HistoryTab(repository: StrongmanRepository) {
             if (daily.isNotEmpty()) {
                 val grid = if (fit == null) emptyList() else {
                     val first = xs.first()
-                    val last = xs.last() + 14.0
+                    val last = xs.last()
                     (0..40).map { first + (last - first) * it / 40.0 }
                 }
                 val trendTitle = if (fit == null) stringResource(R.string.sm_chart_recent_e1rm)
-                    else stringResource(R.string.chart_e1rm_trend, fmt(fit.slope * 7.0, 2))
+                    else stringResource(R.string.sm_chart_historical_trend, fmt(fit.slope * 7.0, 2))
                 ChartFrame(
                     trendTitle, "e1rm_trend",
                     subtitle = stringResource(R.string.sm_chart_axis_kg),

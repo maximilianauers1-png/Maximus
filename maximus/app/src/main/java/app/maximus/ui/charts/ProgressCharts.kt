@@ -1,5 +1,6 @@
 package app.maximus.ui.charts
 
+import app.maximus.strongman.domain.progressionWeightRange
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -64,22 +65,15 @@ fun DrawScope.drawProgression(
     envelope: List<ProgPoint>,
     curve: List<CurveSample>,
     today: Long,
-    target: Double?
+    target: Double?,
+    forecastFrom: Long = today
 ) {
     if (points.isEmpty()) return
-    val ys = points.map { it.value }
-    val dataLo = ys.min(); val dataHi = ys.max()
-    val span = max(5.0, dataHi - dataLo)
-    // The band may not blow up the scale: clamp it to a window around the data.
-    val clampLo = dataLo - 0.6 * span
-    val clampHi = dataHi + 0.8 * span
-    val curveLo = curve.minOfOrNull { (it.mean - it.half).coerceAtLeast(clampLo) } ?: dataLo
-    val curveHi = curve.maxOfOrNull { (it.mean + it.half).coerceAtMost(clampHi) } ?: dataHi
-    var yLo = min(dataLo, curveLo); var yHi = max(dataHi, curveHi)
-    if (target != null && target < clampHi + span) { yLo = min(yLo, target); yHi = max(yHi, target) }
-    val pad = max(1.0, (yHi - yLo) * 0.06)
-    val (rect, yAxis) = plotArea(m, c, yLo - pad, yHi + pad)
-    val xLo = points.minOf { it.day }.toDouble()
+    val weights = points.map { it.value } + envelope.map { it.value } + curve.map { it.mean }
+    val range = progressionWeightRange(weights, target)
+    val (rect, yAxis) = plotArea(m, c, range.start, range.endInclusive)
+    val xLo = minOf(points.minOf { it.day }.toDouble(), envelope.firstOrNull()?.day?.toDouble() ?: Double.POSITIVE_INFINITY,
+        curve.firstOrNull()?.day ?: Double.POSITIVE_INFINITY)
     val xHi = max(points.maxOf { it.day }.toDouble(), curve.maxOfOrNull { it.day } ?: xLo).let { if (it > xLo) it else xLo + 30 }
     val inset = 6.dp.toPx()
     val xAxis = Axis(xLo, xHi, rect.left + inset, rect.right - inset)
@@ -97,18 +91,18 @@ fun DrawScope.drawProgression(
         if (curve.size >= 2) {
             val band = Path()
             curve.forEachIndexed { i, s ->
-                val y = yAxis.map((s.mean + s.half).coerceAtMost(clampHi))
+                val y = yAxis.map((s.mean + s.half).coerceAtMost(range.endInclusive))
                 if (i == 0) band.moveTo(xAxis.map(s.day), y) else band.lineTo(xAxis.map(s.day), y)
             }
-            for (i in curve.indices.reversed()) band.lineTo(xAxis.map(curve[i].day), yAxis.map((curve[i].mean - curve[i].half).coerceAtLeast(clampLo)))
+            for (i in curve.indices.reversed()) band.lineTo(xAxis.map(curve[i].day), yAxis.map((curve[i].mean - curve[i].half).coerceAtLeast(range.start)))
             band.close()
             drawPath(band, Brush.verticalGradient(listOf(c.band, c.band.copy(alpha = 0.07f)), rect.top, rect.bottom))
             val past = Path(); val future = Path()
             var pStarted = false; var fStarted = false
             for (s in curve) {
                 val p = Offset(xAxis.map(s.day), yAxis.map(s.mean))
-                if (s.day <= today) { if (pStarted) past.lineTo(p.x, p.y) else past.moveTo(p.x, p.y); pStarted = true }
-                if (s.day >= today - 1) { if (fStarted) future.lineTo(p.x, p.y) else future.moveTo(p.x, p.y); fStarted = true }
+                if (s.day <= forecastFrom) { if (pStarted) past.lineTo(p.x, p.y) else past.moveTo(p.x, p.y); pStarted = true }
+                if (s.day >= forecastFrom) { if (fStarted) future.lineTo(p.x, p.y) else future.moveTo(p.x, p.y); fStarted = true }
             }
             drawPath(past, c.primary.copy(alpha = 0.9f), style = Stroke(width = 2.dp.toPx()))
             drawPath(future, c.primary, style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 5.dp.toPx()))))
@@ -135,7 +129,7 @@ fun DrawScope.drawProgression(
     }
     if (target != null) {
         val ty = yAxis.map(target)
-        if (ty in rect.top..rect.bottom) label(m, "Ziel", Offset(rect.right - 2.dp.toPx(), ty - textH(m) / 2f - 1.dp.toPx()), c.tertiary, alignRight = true)
+        if (ty in rect.top..rect.bottom) label(m, "${formatTick(target)} kg", Offset(rect.right - 2.dp.toPx(), ty - textH(m) / 2f - 1.dp.toPx()), c.tertiary, alignRight = true)
     }
     val r = 3.dp.toPx()
     for (p in points) {
@@ -145,7 +139,7 @@ fun DrawScope.drawProgression(
         } else drawCircle(c.primary, r, o)
         hits.add(o.x, o.y, p.label)
     }
-    for (s in curve.filterIndexed { i, _ -> i % 6 == 0 }.filter { it.day > today }) {
+    for (s in curve.filterIndexed { i, _ -> i % 6 == 0 }.filter { it.day > forecastFrom }) {
         val o = Offset(xAxis.map(s.day), yAxis.map(s.mean))
         if (o.y in rect.top..rect.bottom) hits.add(o.x, o.y, "Prognose ${LocalDate.ofEpochDay(s.day.toLong()).let { "%02d.%02d.%02d".format(it.dayOfMonth, it.monthValue, it.year % 100) }}: ${"%.1f".format(s.mean)} ± ${"%.1f".format(s.half)} kg")
     }

@@ -62,7 +62,6 @@ object HistoricCodec {
 data class PerfPoint(val epochDay: Long, val e1rm: Double, val weightKg: Double, val reps: Int, val historic: Boolean)
 
 enum class CurveModel(val title: String, val params: Int) {
-    LINEAR("Linear", 2),
     LOGARITHMIC("Logarithmisch", 3),
     SATURATING("Sättigung (Plateau)", 3)
 }
@@ -70,7 +69,7 @@ enum class CurveModel(val title: String, val params: Int) {
 /** One fitted model; predictions are in kg, t in years since [StrengthCurve.Fit.day0]. */
 data class ModelFit(
     val model: CurveModel,
-    /** y = a + b·u(t) with u = t, ln(1 + t/τ) or −e^{−k t}; [shape] holds τ or k. */
+    /** y = a + b·u(t) with u = ln(1 + t/τ) or −e^{−k t}; [shape] holds τ or k. */
     val a: Double,
     val b: Double,
     val shape: Double,
@@ -82,7 +81,6 @@ data class ModelFit(
     val weight: Double = 0.0
 ) {
     fun u(t: Double): Double = when (model) {
-        CurveModel.LINEAR -> t
         CurveModel.LOGARITHMIC -> ln(1 + max(t, -0.999 * shape) / shape)
         CurveModel.SATURATING -> -exp(-shape * t)
     }
@@ -108,11 +106,10 @@ data class ModelFit(
  * Long-term strength progression.
  *
  * Data: performances are binned into 28-day windows and the best e1RM of each window is kept, which
- * estimates "what you could lift then" instead of averaging over sub-maximal training days. Three
+ * estimates "what you could lift then" instead of averaging over sub-maximal training days. Two
  * models are fitted to these maxima (t in years):
- *   linear        y = a + b t
  *   logarithmic   y = a + b ln(1 + t/τ)         (diminishing returns, no ceiling)
- *   saturating    y = a − b e^{−k t}            (approach to a plateau a; natural-athlete ceiling)
+ *   saturating    y = a − b e^{−k t}            (approach to an estimated plateau a)
  * For fixed τ or k each model is linear in (a, b), so the shape parameter is found by a grid search on
  * the residual sum of squares and (a, b) in closed form. Models are compared by AICc and averaged with
  * Akaike weights w_i = e^{−Δ_i/2}/Σ e^{−Δ_j/2}; the averaged prediction band uses Buckland's unconditional
@@ -120,7 +117,7 @@ data class ModelFit(
  */
 object StrengthCurve {
     const val BIN_DAYS = 28
-    const val MIN_BINS = 4
+    const val MIN_BINS = 5
     private const val YEAR = 365.25
 
     fun points(sets: List<AnalyticsSet>, historic: List<HistoricRecord>, exerciseIds: Set<Long>): List<PerfPoint> {
@@ -133,7 +130,7 @@ object StrengthCurve {
 
     /** Best point per 28-day bin, chronological. */
     fun binMaxima(points: List<PerfPoint>): List<PerfPoint> =
-        points.groupBy { Math.floorDiv(it.epochDay, BIN_DAYS.toLong()) }.toSortedMap().values.map { bin -> bin.maxBy { it.e1rm } }
+        points.filter { it.e1rm.isFinite() && it.e1rm > 0 }.groupBy { Math.floorDiv(it.epochDay, BIN_DAYS.toLong()) }.toSortedMap().values.map { bin -> bin.maxBy { it.e1rm } }
 
     /** Record staircase: the points at which the all-time best e1RM increased. */
     fun envelope(points: List<PerfPoint>): List<PerfPoint> {
@@ -152,7 +149,7 @@ object StrengthCurve {
         fun t(day: Double): Double = (day - day0) / YEAR
         val best: ModelFit get() = models.maxBy { it.weight }
 
-        fun predict(day: Double): Double = models.sumOf { it.weight * it.predict(t(day)) }
+        fun predict(day: Double): Double = models.sumOf { it.weight * it.predict(t(day)) }.coerceAtLeast(0.0)
 
         /** Half-width of the 95 % prediction band at [day] (model-averaged, unconditional). */
         fun halfWidth(day: Double): Double {
@@ -167,26 +164,24 @@ object StrengthCurve {
         fun ratePerMonth(day: Double): Double = (predict(day + 15) - predict(day - 15))
 
         /**
-         * First day ≥ lastDay on which the curve [which] (−1 lower band, 0 mean, +1 upper band) reaches
-         * [targetKg], searched up to [horizonDays]; null if never within the horizon.
+         * First projected crossing of [targetKg] within [horizonDays] of [fromDay], at or after the last observation.
          */
-        fun dayReaching(targetKg: Double, which: Int = 0, horizonDays: Int = 3650): Long? {
-            fun f(d: Double) = predict(d) + which * halfWidth(d)
-            if (f(lastDay.toDouble()) >= targetKg) return lastDay
-            var d = lastDay.toLong()
-            val end = lastDay + horizonDays
-            while (d < end) {
-                d += 7
-                if (f(d.toDouble()) >= targetKg) {
-                    var lo = d - 7; var hi = d
-                    while (hi - lo > 1) { val mid = (lo + hi) / 2; if (f(mid.toDouble()) >= targetKg) hi = mid else lo = mid }
-                    return hi
-                }
+        fun dayReaching(targetKg: Double, horizonDays: Int = 1096, fromDay: Long = lastDay): Long? {
+            val start = max(lastDay, fromDay)
+            if (horizonDays < 0 || !targetKg.isFinite() || targetKg <= 0) return null
+            if (predict(start.toDouble()) >= targetKg) return start
+            var lo = start
+            var hi = start + horizonDays
+            if (predict(hi.toDouble()) < targetKg) return null
+            // The fitted curves can rise, flatten or decline; a crossing bracket is enough to bisect.
+            while (hi - lo > 1) {
+                val mid = lo + (hi - lo) / 2
+                if (predict(mid.toDouble()) >= targetKg) hi = mid else lo = mid
             }
-            return null
+            return hi
         }
 
-        val plateau: Double? get() = models.firstOrNull { it.model == CurveModel.SATURATING }?.plateau
+        val plateau: Double? get() = best.plateau
     }
 
     fun fit(points: List<PerfPoint>): Fit? {
@@ -198,10 +193,9 @@ object StrengthCurve {
         if (ts.last() - ts.first() < 30 / YEAR) return null
         val n = ts.size
         val fits = ArrayList<ModelFit>()
-        fitShape(CurveModel.LINEAR, ts, ys, listOf(0.0))?.let(fits::add)
-        if (n >= 5) {
-            fitShape(CurveModel.LOGARITHMIC, ts, ys, grid(0.02, 5.0, 60))?.let(fits::add)
-            // Saturating only with an increasing curve (b > 0); a decreasing fit would be a decline model.
+        fitShape(CurveModel.LOGARITHMIC, ts, ys, grid(0.02, 5.0, 60))?.let(fits::add)
+        // Do not mix a declining trend with an increasing plateau model.
+        if (fits.firstOrNull()?.b?.let { it > 0.0 } == true) {
             fitShape(CurveModel.SATURATING, ts, ys, grid(0.05, 6.0, 70))?.takeIf { it.b > 0 }?.let(fits::add)
         }
         if (fits.isEmpty()) return null
@@ -242,4 +236,13 @@ object StrengthCurve {
         val inv = doubleArrayOf(suu / det, -su / det, -su / det, n / det)
         return ModelFit(model, a, b, shape, rss, n, aicc, inv)
     }
+}
+
+/** Includes measurements, fitted mean, record envelope and the user's goal before padding the axes. */
+internal fun progressionWeightRange(weights: List<Double>, target: Double?): ClosedFloatingPointRange<Double> {
+    val finite = (weights + listOfNotNull(target)).filter { it.isFinite() && it >= 0.0 }
+    val low = finite.minOrNull() ?: 0.0
+    val high = finite.maxOrNull() ?: 0.0
+    val padding = max(1.0, (high - low) * 0.06)
+    return (low - padding).coerceAtLeast(0.0)..(high + padding)
 }

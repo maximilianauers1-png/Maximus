@@ -183,14 +183,29 @@ class ArenaCoachTest {
     }
 
     @Test
-    fun linearDataPredictsLinearly() {
+    fun aNearlyLinearHistoryStillForecastsDiminishingGains() {
         val pts = (0 until 12).map { i -> PerfPoint(20_000L + i * 30L, 150.0 + i * 2.0 + (if (i % 2 == 0) 0.3 else -0.3), 0.0, 1, false) }
         val fit = StrengthCurve.fit(pts)!!
         val last = fit.lastDay.toDouble()
-        assertEquals(2.0, fit.ratePerMonth(last), 0.3)
+        val currentGain = fit.predict(last + 365) - fit.predict(last)
+        val laterGain = fit.predict(last + 730) - fit.predict(last + 365)
+        assertTrue(currentGain > laterGain && laterGain > 0)
+        assertNull(fit.dayReaching(180.0, horizonDays = 1))
+        assertNull(StrengthCurve.fit(pts.take(4)))
         val d = fit.dayReaching(180.0)!!
         assertTrue(d > fit.lastDay)
         assertTrue(fit.halfWidth(last + 365) > fit.halfWidth(last))
+    }
+
+    @Test
+    fun progressionScaleIncludesDistantGoalsAndHeavyRecords() {
+        val deadlift = StandardLift.DEADLIFT.progressionGoalKg!!
+        val log = StandardLift.LOG.progressionGoalKg!!
+        assertEquals(400.0, deadlift, 0.0)
+        assertEquals(180.0, log, 0.0)
+        assertTrue(progressionWeightRange(listOf(230.0, 255.0), deadlift).endInclusive > deadlift)
+        assertTrue(progressionWeightRange(listOf(105.0, 130.0), log).endInclusive > log)
+        assertTrue(progressionWeightRange(listOf(410.0, 420.0), deadlift).endInclusive > 420.0)
     }
 
     @Test
