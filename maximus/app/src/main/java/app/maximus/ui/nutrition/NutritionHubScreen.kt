@@ -2,6 +2,8 @@ package app.maximus.ui.nutrition
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
@@ -16,6 +18,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -49,6 +53,8 @@ import app.maximus.nutrition.domain.RecipeBook
 import app.maximus.nutrition.domain.WeekBook
 import app.maximus.nutrition.domain.WeekEntry
 import app.maximus.nutrition.domain.WeekPlan
+import app.maximus.nutrition.domain.WeeklyPlanning
+import app.maximus.nutrition.domain.CoachPhase
 import app.maximus.ui.chat.AskMaximusButton
 import app.maximus.ui.chat.AskMaximusSheet
 import app.maximus.ui.chat.AskRequest
@@ -81,8 +87,11 @@ internal enum class NutritionPage(val label: Int, val icon: Glyph? = null) {
     TOOLS(R.string.nu_tab_tools)
 }
 
-private data class PlanRequest(val targets: List<MacroTargets>, val settings: PlanSettings, val recipes: List<Recipe>)
-private data class PlanResult(val request: PlanRequest, val plan: WeekPlan?)
+private data class PlanRequest(
+    val targets: List<MacroTargets>, val settings: PlanSettings, val recipes: List<Recipe>,
+    val weekly: WeeklyPlanning, val previousSettings: PlanSettings, val previousKeys: Set<String>
+)
+private data class PlanResult(val request: PlanRequest, val plan: WeekPlan?, val previous: WeekPlan?)
 
 @Composable
 fun NutritionHubScreen(services: AppServices, onBack: () -> Unit, onOpenChat: () -> Unit = {}) {
@@ -109,6 +118,7 @@ fun NutritionHubScreen(services: AppServices, onBack: () -> Unit, onOpenChat: ()
     var weekOffset by rememberSaveable { mutableIntStateOf(0) }
     var selectedDay by rememberSaveable { mutableIntStateOf(0) }
     var selectedSlot by rememberSaveable { mutableIntStateOf(-1) }
+    var shoppingSaved by rememberSaveable { mutableStateOf(false) }
     var swapping by rememberSaveable { mutableStateOf(false) }
     val week = monday.plusWeeks(weekOffset.toLong())
     val weekId = week.toEpochDay()
@@ -136,6 +146,7 @@ fun NutritionHubScreen(services: AppServices, onBack: () -> Unit, onOpenChat: ()
         swapping = false
         if (next.icon != null) main = next else if (next != NutritionPage.TOOLS) previous = main
         if (next == NutritionPage.TODAY) weekOffset = 0
+        if (next == NutritionPage.SHOPPING) shoppingSaved = false
         page = next
     }
 
@@ -143,7 +154,8 @@ fun NutritionHubScreen(services: AppServices, onBack: () -> Unit, onOpenChat: ()
         when (page) {
             NutritionPage.TODAY -> onBack()
             NutritionPage.TOOLS -> page = NutritionPage.GOALS
-            NutritionPage.GOALS, NutritionPage.SHOPPING, NutritionPage.PREP,
+            NutritionPage.SHOPPING -> navigate(if (shoppingSaved) NutritionPage.SAVED_WEEK else previous)
+            NutritionPage.GOALS, NutritionPage.PREP,
             NutritionPage.COACH, NutritionPage.SAVED_WEEK -> navigate(previous)
             else -> navigate(NutritionPage.TODAY)
         }
@@ -216,19 +228,61 @@ fun NutritionHubScreen(services: AppServices, onBack: () -> Unit, onOpenChat: ()
                 val groceries by remember { repo.checkedShopping(weekId) }.collectAsState(initial = emptyMap())
                 Triple(seed, edits, groceries)
             }
-            val request = remember(goals, p.plan, activeSeed, book) {
-                PlanRequest(goals, p.plan.copy(seed = activeSeed ?: p.plan.seed), book.all)
-            }
+            val previousId = weekId - 7
+            val baseSeed = p.plan.seed
+            val canUndo by remember(weekId) { repo.canUndoReroll(weekId) }.collectAsState(false)
+            val planningStock by remember(weekId) { repo.planningStock(weekId) }.collectAsState(emptyMap())
+            val stock by remember(weekId) { repo.shoppingStock(weekId) }.collectAsState(emptyMap())
+            val previousStock by remember(previousId) { repo.shoppingStock(previousId) }.collectAsState(emptyMap())
+            val recordedLeftovers by remember(previousId) { repo.shoppingRemainderEstimates(previousId) }.collectAsState(emptyMap())
+            val previousChecks by remember(previousId) { repo.checkedShopping(previousId) }.collectAsState(emptyMap())
+            val previousSeed by remember(previousId) { repo.weekSeed(previousId) }.collectAsState(null)
+            val previousOverrides by remember(previousId) { repo.planOverrides(previousId) }.collectAsState(emptyList())
+            val previousSaved by remember(previousId) { repo.week(WeekBook.weekId(previousId)) }.collectAsState(WeekBook(WeekBook.weekId(previousId)))
+            val savedShopping by remember(weekId) { repo.week(WeekBook.weekId(weekId)) }.collectAsState(WeekBook(WeekBook.weekId(weekId)))
+            val cut = if (p.coachMode) p.phase == CoachPhase.CUT else derived.macros.kcal < derived.tdee
+            val request = PlanRequest(
+                goals, p.plan.copy(seed = WeeklyPlanning.seed(activeSeed ?: baseSeed, weekId)), book.all,
+                WeeklyPlanning(stockGrams = planningStock, proteinFirst = cut),
+                p.plan.copy(seed = WeeklyPlanning.seed(previousSeed ?: p.plan.seed, previousId)),
+                previousSaved.days.flatten().filterNotNull().map { it.recipeKey }.toSet()
+            )
             val solved by produceState<PlanResult?>(null, request) {
                 value = withContext(Dispatchers.Default) {
-                    PlanResult(request, MealPlanner.plan(request.targets, request.settings, request.recipes))
+                    val previous = MealPlanner.plan(request.targets, request.previousSettings, request.recipes,
+                        WeeklyPlanning(proteinFirst = request.weekly.proteinFirst))
+                    val previousKeys = request.previousKeys.ifEmpty {
+                        previous?.days.orEmpty().flatMap { day -> day.meals.map { it.recipe.key } }.toSet()
+                    }
+                    val current = MealPlanner.plan(request.targets, request.settings, request.recipes,
+                        request.weekly.copy(previousRecipes = previousKeys))
+                    PlanResult(request, current, previous)
                 }
             }
             val result = solved?.takeIf { it.request == request }
             val plan = remember(result, overrides, book) {
                 result?.plan?.let { MealPlanner.applyOverrides(it, goals, p.plan, overrides, book.all) }
             }
-            val list = remember(plan) { plan?.let(MealPlanner::shoppingList).orEmpty() }
+            val useSaved = shoppingSaved && !savedShopping.isEmpty
+            val gross = remember(useSaved, savedShopping, book, plan, weekOffset, dayIndex) {
+                if (useSaved) savedShopping.shoppingList(book::resolve, fromDay = if (weekOffset == 0) dayIndex else 0)
+                else plan?.let(MealPlanner::shoppingList).orEmpty()
+            }
+            val list = remember(gross, stock) { MealPlanner.netShopping(gross, stock) }
+            val previousGross = remember(previousSaved, book, result, goals, p.plan, previousOverrides, shoppingSaved) {
+                if (shoppingSaved && !previousSaved.isEmpty) previousSaved.shoppingList(book::resolve)
+                else result?.previous?.let {
+                    MealPlanner.shoppingList(MealPlanner.applyOverrides(it, goals, p.plan, previousOverrides, book.all))
+                }.orEmpty()
+            }
+            val leftovers = remember(previousChecks, previousGross, previousStock, recordedLeftovers) {
+                previousGross.mapNotNull { item ->
+                    val key = item.food.key
+                    val bought = previousChecks[key] ?: return@mapNotNull null
+                    val spare = bought + (previousStock[key] ?: 0.0) - item.grams
+                    if (spare >= 1.0) key to spare.toInt() else null
+                }.toMap().plus(recordedLeftovers).filterValues { it > 0 }
+            }
             val latestWeight = remember(log, epochDay) { log.lastOrNull { it.epochDay <= epochDay && it.weightKg != null }?.weightKg }
             val loading = result == null
             val editPlan: ((PlanSettings) -> PlanSettings) -> Unit = { edit ->
@@ -250,11 +304,29 @@ fun NutritionHubScreen(services: AppServices, onBack: () -> Unit, onOpenChat: ()
                     )
                     NutritionPage.PLAN -> PlanTab(
                         week, weekOffset, today, { weekOffset = it }, p.plan, goals, plan, loading, meals, book,
-                        editPlan, { write { repo.rerollWeek(weekId, p.plan.seed) } }, { navigate(NutritionPage.SHOPPING) },
+                        editPlan, { write { repo.rerollWeek(weekId, baseSeed, stock) } }, canUndo,
+                        { write { repo.undoReroll(weekId) } }, { navigate(NutritionPage.SHOPPING) },
                         { navigate(NutritionPage.SAVED_WEEK) }, ::openMeal
                     )
-                    NutritionPage.SHOPPING -> ShoppingTab(week, list, checked, loading) { item, done ->
-                        write { repo.setShoppingChecked(weekId, item.food.key, item.roundedGrams(), done) }
+                    NutritionPage.SHOPPING -> {
+                        val center = 104
+                        val pager = rememberPagerState(initialPage = (weekOffset + center).coerceIn(0, 208)) { 209 }
+                        LaunchedEffect(pager) { snapshotFlow { pager.settledPage }.collect { weekOffset = it - center } }
+                        HorizontalPager(pager, modifier = Modifier.fillMaxSize()) { index ->
+                            if (index - center != weekOffset) {
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                            } else key(weekId) {
+                                ShoppingTab(
+                                    week, list, checked, loading && !useSaved, gross, stock, leftovers, useSaved,
+                                    onPrevious = if (index > 0) { { scope.launch { pager.animateScrollToPage(index - 1) } } } else null,
+                                    onNext = if (index < 208) { { scope.launch { pager.animateScrollToPage(index + 1) } } } else null,
+                                    onStock = { food, grams -> write { repo.setShoppingStock(weekId, food.key, grams) } },
+                                    onCheck = { item, done ->
+                                        write { repo.setShoppingChecked(weekId, item.food.key, item.roundedGrams(), done, item.grams) }
+                                    }
+                                )
+                            }
+                        }
                     }
                     NutritionPage.KITCHEN -> RecipesTab(
                         p.plan.excluded, book, epochDay,
@@ -277,7 +349,11 @@ fun NutritionHubScreen(services: AppServices, onBack: () -> Unit, onOpenChat: ()
                             write { repo.updateProfile(edit) }
                         }
                     }
-                    NutritionPage.SAVED_WEEK -> WeekTab(derived, epochDay, book, repo, initialMonday = weekId)
+                    NutritionPage.SAVED_WEEK -> WeekTab(derived, epochDay, book, repo, initialMonday = weekId, settings = p.plan) { selectedMonday ->
+                        weekOffset = ((selectedMonday - monday.toEpochDay()) / 7).toInt()
+                        navigate(NutritionPage.SHOPPING)
+                        shoppingSaved = true
+                    }
                     NutritionPage.GOALS -> GoalsTab(p, derived, adaptive, epochDay, latestWeight, { navigate(NutritionPage.TOOLS) }) { edited ->
                         write {
                             repo.updateProfile { current ->

@@ -2,6 +2,7 @@ package app.maximus.ui.nutrition
 
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,6 +12,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -33,8 +37,13 @@ import androidx.compose.ui.unit.dp
 import app.maximus.R
 import app.maximus.nutrition.domain.Food
 import app.maximus.nutrition.domain.FoodCategory
+import app.maximus.nutrition.domain.Foods
 import app.maximus.nutrition.domain.ShoppingItem
 import app.maximus.ui.components.EmptyState
+import app.maximus.ui.components.Glyph
+import app.maximus.ui.components.GlyphButton
+import app.maximus.ui.strongman.NumberField
+import app.maximus.ui.strongman.parseDecimal
 import app.maximus.ui.components.PlateCard
 import app.maximus.ui.strongman.fmt
 import java.text.Collator
@@ -50,6 +59,13 @@ internal fun ShoppingTab(
     items: List<ShoppingItem>,
     checked: Map<String, Int>,
     loading: Boolean,
+    gross: List<ShoppingItem>,
+    stock: Map<String, Double>,
+    leftovers: Map<String, Int>,
+    fromSavedWeek: Boolean,
+    onPrevious: (() -> Unit)?,
+    onNext: (() -> Unit)?,
+    onStock: (Food, Double) -> Unit,
     onCheck: (ShoppingItem, Boolean) -> Unit
 ) {
     val context = LocalContext.current
@@ -57,6 +73,7 @@ internal fun ShoppingTab(
     val locale = LocalConfiguration.current.locales[0]
     val title = stringResource(R.string.nu_shopping)
     val heading = weekRange(start)
+    var showStock by rememberSaveable { mutableStateOf(false) }
     var showChecked by rememberSaveable { mutableStateOf(true) }
     val grouped = remember(items, locale, de) {
         val collator = Collator.getInstance(locale)
@@ -80,9 +97,31 @@ internal fun ShoppingTab(
     }.joinToString("\n")
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        item { NutritionHeading(title, heading) }
+        item {
+            NutritionHeading(title)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                GlyphButton(Glyph.CHEVRON_LEFT, stringResource(R.string.nu_previous_week), { onPrevious?.invoke() }, enabled = onPrevious != null)
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(heading, style = MaterialTheme.typography.titleSmall)
+                    Text(stringResource(if (fromSavedWeek) R.string.nu_saved_week else R.string.nu_tab_plan),
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                GlyphButton(Glyph.CHEVRON_RIGHT, stringResource(R.string.nu_next_week), { onNext?.invoke() }, enabled = onNext != null)
+            }
+            Text(stringResource(R.string.nu_swipe_shopping), style = MaterialTheme.typography.bodySmall)
+        }
+        item {
+            NutritionCard(stringResource(R.string.nu_stock)) {
+                if (leftovers.isNotEmpty()) Text(stringResource(R.string.nu_stock_suggest, leftovers.size), style = MaterialTheme.typography.bodySmall)
+                val used = gross.filter { stock.containsKey(it.food.key) }
+                if (used.isNotEmpty()) Text(stringResource(R.string.nu_stock_used, used.size), style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = { showStock = true }) { Text(stringResource(R.string.nu_stock_edit)) }
+            }
+        }
         if (items.isEmpty()) {
-            if (!loading) item { EmptyState(stringResource(R.string.nu_plan_impossible)) }
+            if (!loading) item {
+                EmptyState(stringResource(if (gross.isEmpty()) R.string.nu_plan_impossible else R.string.nu_stock_covers_week))
+            }
         } else {
             item {
                 NutritionCard(stringResource(R.string.nu_shopping_progress, count, items.size)) {
@@ -139,6 +178,99 @@ internal fun ShoppingTab(
             }
         }
     }
+    if (showStock) {
+        StockDialog(gross, stock, leftovers, onStock, onDismiss = { showStock = false })
+    }
+
+}
+
+@Composable
+private fun StockDialog(
+    gross: List<ShoppingItem>,
+    stock: Map<String, Double>,
+    leftovers: Map<String, Int>,
+    onStock: (Food, Double) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var search by rememberSaveable { mutableStateOf("") }
+    var selectedKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var amount by rememberSaveable { mutableStateOf("") }
+    val selected = selectedKey?.let(Foods.byKey::get)
+    val de = isGerman()
+    val needed = remember(gross) { gross.map { it.food.key }.toSet() }
+    val query = search.trim()
+    val matches = remember(query, needed, stock, leftovers, de) {
+        Foods.byKey.values
+            .filter { it.name(de).contains(query, ignoreCase = true) }
+            .sortedWith(compareBy<Food> {
+                when (it.key) {
+                    in stock -> 0
+                    in leftovers -> 1
+                    in needed -> 2
+                    else -> 3
+                }
+            }.thenBy { it.name(de) })
+    }
+
+    AlertDialog(
+        title = { Text(selected?.name(de) ?: stringResource(R.string.nu_stock_edit)) },
+        onDismissRequest = onDismiss,
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.nu_stock_help), style = MaterialTheme.typography.bodySmall)
+                if (selected == null) {
+                    OutlinedTextField(
+                        search, { search = it }, singleLine = true,
+                        label = { Text(stringResource(R.string.nu_stock_search)) }, modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(Modifier.heightIn(max = 255.dp)) {
+                        items(matches, key = { it.key }) { food ->
+                            TextButton(
+                                onClick = {
+                                    selectedKey = food.key
+                                    amount = stock[food.key]?.let { fmt(it, 0) }.orEmpty()
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Text(food.name(de))
+                                    stock[food.key]?.let { Text(stringResource(R.string.nu_stock_confirmed,
+                                        it.toInt()), style = MaterialTheme.typography.bodySmall) }
+                                    if (food.key !in stock) leftovers[food.key]?.let { Text(stringResource(
+                                        R.string.nu_stock_possible, it), style = MaterialTheme.typography.bodySmall) }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    leftovers[selected.key]?.let { guess ->
+                        if (selected.key !in stock) {
+                            TextButton(onClick = { amount = guess.toString() }) {
+                                Text(stringResource(R.string.nu_stock_possible, guess))
+                            }
+                        }
+                    }
+                    NumberField(stringResource(R.string.nu_stock_grams), amount, { amount = it }, Modifier.fillMaxWidth(), suffix = "g")
+                }
+            }
+        },
+        confirmButton = {
+            if (selected != null) {
+                val grams = parseDecimal(amount)?.takeIf { it in 0.0..50_000.0 }
+                TextButton(enabled = grams != null, onClick = {
+                    if (grams != null) {
+                        onStock(selected, grams)
+                        selectedKey = null
+                    }
+                }) { Text(stringResource(R.string.save)) }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { if (selected != null) selectedKey = null else onDismiss() }) {
+                Text(stringResource(if (selected != null) R.string.cancel else R.string.close))
+            }
+        }
+    )
 }
 
 @Composable

@@ -33,10 +33,10 @@ class CoachTest {
         val c = CoachEngine.targets(CoachPhase.CUT, 100.0, 20.0, 0.0)
         assertEquals(770.0, c.plannedDeficit, 1e-9)
         assertEquals(2930.0, c.macros.kcal, 1e-9)
-        // P = max(205, 2.8 · 80) = 224; F = clamp(0.25·2930/9, 80, 110) = 81.39; C = remainder.
-        assertEquals(224.0, c.macros.proteinG, 1e-9)
+        // P = max(205, 3.0 · 80) = 240; F = clamp(0.25·2930/9, 80, 110) = 81.39; C = remainder.
+        assertEquals(240.0, c.macros.proteinG, 1e-9)
         assertEquals(0.25 * 2930 / 9, c.macros.fatG, 1e-9)
-        assertEquals((2930 - 4 * 224 - 9 * c.macros.fatG) / 4, c.macros.carbG, 1e-9)
+        assertEquals((2930 - 4 * 240 - 9 * c.macros.fatG) / 4, c.macros.carbG, 1e-9)
         assertTrue(c.macros.carbG / 100.0 >= 3.0) // ISSN lower bound for strength athletes
         // Deficit is capped at 25 % of maintenance for very heavy athletes: 0.7 % · 200 · 1100 = 1540 > 925.
         val heavy = CoachEngine.targets(CoachPhase.CUT, 200.0, 25.0, 0.0)

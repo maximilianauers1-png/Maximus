@@ -150,25 +150,81 @@ class NutritionRepository @Inject constructor(private val database: Lazy<Maximus
     fun checkedShopping(week: Long): Flow<Map<String, Int>> {
         val prefix = shoppingPrefix(week)
         return observeMeta(prefix).map { rows -> rows.mapNotNull { row ->
-            row.value.toIntOrNull()?.let { row.key.removePrefix(prefix) to it }
+            row.value.substringBefore('|').toIntOrNull()?.let { row.key.removePrefix(prefix) to it }
         }.toMap() }
     }
 
-    suspend fun setShoppingChecked(week: Long, foodKey: String, grams: Int, checked: Boolean) = withContext(io) {
+    fun shoppingRemainderEstimates(week: Long): Flow<Map<String, Int>> {
+        val prefix = shoppingPrefix(week)
+        return observeMeta(prefix).map { rows -> rows.mapNotNull { row ->
+            val purchased = row.value.substringBefore('|').toIntOrNull() ?: return@mapNotNull null
+            val needed = row.value.substringAfter('|', "").toDoubleOrNull() ?: return@mapNotNull null
+            val leftover = (purchased - needed).toInt()
+            row.key.removePrefix(prefix) to leftover.coerceAtLeast(0)
+        }.toMap() }
+    }
+
+    suspend fun setShoppingChecked(week: Long, foodKey: String, grams: Int, checked: Boolean, needed: Double? = null) = withContext(io) {
         val key = shoppingPrefix(week) + foodKey
-        if (checked) meta().upsert(AppMetaEntity(key, grams.toString())) else meta().delete(key)
+        if (checked) meta().upsert(AppMetaEntity(key, if (needed == null) grams.toString() else "$grams|$needed")) else meta().delete(key)
     }
 
     fun weekSeed(week: Long): Flow<Long?> = flow {
         emitAll(meta().observe(seedKey(week)).map { it?.toLongOrNull() })
     }.flowOn(io)
 
-    suspend fun rerollWeek(week: Long, originalSeed: Long) = withContext(io) {
+    fun canUndoReroll(week: Long): Flow<Boolean> = hasSnapshot(seedKey(week) + ".undo")
+
+    fun planningStock(week: Long): Flow<Map<String, Double>> = flow {
+        emitAll(meta().observe(seedKey(week) + ".stock").map { encoded ->
+            encoded.orEmpty().split(';').mapNotNull { item ->
+                val key = item.substringBefore('=')
+                item.substringAfter('=', "").toDoubleOrNull()?.let { key to it }
+            }.toMap()
+        })
+    }.flowOn(io)
+
+    suspend fun rerollWeek(week: Long, originalSeed: Long, stock: Map<String, Double> = emptyMap()) = withContext(io) {
         val key = seedKey(week)
         database.get().withTransaction {
             val seed = meta().get(key)?.toLongOrNull() ?: originalSeed
-            meta().upsert(AppMetaEntity(key, (seed + 1).toString()))
+            val oldStock = meta().get(key + ".stock").orEmpty()
+            meta().upsertAll(listOf(
+                AppMetaEntity(key + ".undo", "$seed|$oldStock"),
+                AppMetaEntity(key, (seed + 1).toString()),
+                AppMetaEntity(key + ".stock", stock.entries.joinToString(";") { "${it.key}=${it.value}" })
+            ))
         }
+    }
+
+    suspend fun undoReroll(week: Long) = withContext(io) {
+        val key = seedKey(week)
+        database.get().withTransaction {
+            val previous = meta().get(key + ".undo") ?: return@withTransaction
+            meta().upsertAll(listOf(
+                AppMetaEntity(key, previous.substringBefore('|')),
+                AppMetaEntity(key + ".stock", previous.substringAfter('|', ""))
+            ))
+            meta().delete(key + ".undo")
+        }
+    }
+
+    private fun hasSnapshot(key: String): Flow<Boolean> = flow {
+        emitAll(meta().observe(key).map { it != null })
+    }.flowOn(io)
+
+    fun shoppingStock(week: Long): Flow<Map<String, Double>> {
+        val prefix = "nutritionWeek.$week.stock."
+        return observeMeta(prefix).map { rows -> rows.mapNotNull { row ->
+            row.value.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }?.let { row.key.removePrefix(prefix) to it }
+        }.toMap() }
+    }
+
+    suspend fun setShoppingStock(week: Long, foodKey: String, grams: Double) = withContext(io) {
+        require(grams.isFinite() && grams in 0.0..50_000.0)
+        val key = "nutritionWeek.$week.stock.$foodKey"
+        if (grams == 0.0) meta().delete(key)
+        else meta().upsert(AppMetaEntity(key, grams.toString()))
     }
 
     fun planOverrides(week: Long): Flow<List<MealOverride>> {
@@ -214,8 +270,29 @@ class NutritionRepository @Inject constructor(private val database: Lazy<Maximus
     suspend fun loadWeek(weekId: String): WeekBook = withContext(io) { WeekBook.decode(weekId, meta().get(WEEK_PREFIX + weekId)) }
 
     /** An empty week is deleted instead of stored, so the archive only lists planned weeks. */
-    suspend fun saveWeek(b: WeekBook) = withContext(io) {
+    suspend fun saveWeek(b: WeekBook) = withContext(io) { writeWeek(b) }
+
+    private suspend fun writeWeek(b: WeekBook) {
         if (b.isEmpty) meta().delete(WEEK_PREFIX + b.weekId) else meta().upsert(AppMetaEntity(WEEK_PREFIX + b.weekId, WeekBook.encode(b)))
+    }
+
+    fun canUndoSavedWeek(weekId: String): Flow<Boolean> = hasSnapshot("nutriundo.$weekId")
+
+    suspend fun replaceSavedWeek(b: WeekBook) = withContext(io) {
+        database.get().withTransaction {
+            val key = WEEK_PREFIX + b.weekId
+            meta().upsert(AppMetaEntity("nutriundo.${b.weekId}", meta().get(key).orEmpty()))
+            writeWeek(b)
+        }
+    }
+
+    suspend fun undoSavedWeek(weekId: String) = withContext(io) {
+        database.get().withTransaction {
+            val key = "nutriundo.$weekId"
+            val previous = meta().get(key) ?: return@withTransaction
+            writeWeek(WeekBook.decode(weekId, previous))
+            meta().delete(key)
+        }
     }
 
     suspend fun addToWeek(weekId: String, day: Int, slot: Int, entry: WeekEntry) = withContext(io) {

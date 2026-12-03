@@ -53,6 +53,11 @@ import app.maximus.nutrition.domain.RecipeBook
 import app.maximus.nutrition.domain.RecipeTag
 import app.maximus.nutrition.domain.WeekBook
 import app.maximus.nutrition.domain.WeekEntry
+import app.maximus.nutrition.domain.WeeklyPlanning
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CancellationException
 import app.maximus.ui.components.Glyph
 import app.maximus.ui.components.GlyphButton
 import app.maximus.ui.components.PlateCard
@@ -70,7 +75,11 @@ import kotlinx.coroutines.launch
  * generated from the fat-loss recipes, copied from the previous week and reopened from the archive.
  */
 @Composable
-fun WeekTab(d: DerivedTargets, today: Long, book: RecipeBook, repo: NutritionRepository, initialMonday: Long = WeekBook.monday(today)) {
+fun WeekTab(
+    d: DerivedTargets, today: Long, book: RecipeBook, repo: NutritionRepository,
+    initialMonday: Long = WeekBook.monday(today), settings: PlanSettings = PlanSettings(),
+    onShopping: (Long) -> Unit
+) {
     val de = isGerman()
     val locale = LocalConfiguration.current.locales[0]
     val scope = rememberCoroutineScope()
@@ -78,10 +87,15 @@ fun WeekTab(d: DerivedTargets, today: Long, book: RecipeBook, repo: NutritionRep
     val weekId = WeekBook.weekId(monday)
     val week by remember(weekId) { repo.week(weekId) }.collectAsState(initial = WeekBook(weekId))
     val archive by repo.storedWeeks.collectAsState(initial = emptyList())
-    var seed by rememberSaveable { mutableIntStateOf(1) }
+    var seed by rememberSaveable { mutableIntStateOf(0) }
+    var generating by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val canUndo by remember(weekId) { repo.canUndoSavedWeek(weekId) }.collectAsState(false)
     var editing by remember { mutableStateOf<Pair<Int, Int>?>(null) }
-    var shopping by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
+    val lowProteinDays = (0..6).count { day ->
+        week.days[day].any { it != null } && week.dayTotals(day, book::resolve).proteinG + 1 < d.macros.proteinG
+    }
     val isCurrent = monday == WeekBook.monday(today)
     val fmtDate = DateTimeFormatter.ofPattern("d.M.", locale)
 
@@ -102,21 +116,57 @@ fun WeekTab(d: DerivedTargets, today: Long, book: RecipeBook, repo: NutritionRep
                 }
                 Text(stringResource(R.string.nw_explain), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                    Button(onClick = { save(WeekBook.coachWeek(weekId)) }) { Text(stringResource(R.string.nw_fill_coach)) }
-                    Button(onClick = {
-                        val pool = book.all.filter { RecipeTag.FAT_LOSS in it.tags }
-                        val plan = MealPlanner.plan(d.macros, PlanSettings(mealsPerDay = 5, distinctRecipes = 10, seed = seed.toLong()), pool)
-                        seed++
-                        if (plan != null) save(WeekBook.fromPlan(weekId, plan))
+                    Button(enabled = !generating, onClick = { scope.launch { repo.replaceSavedWeek(WeekBook.coachWeek(weekId)) } }) { Text(stringResource(R.string.nw_fill_coach)) }
+                    Button(enabled = !generating, onClick = {
+                        val selected = monday
+                        val generation = seed++
+                        failed = false
+                        generating = true
+                        scope.launch {
+                            try {
+                                val prior = repo.loadWeek(WeekBook.weekId(selected - 7))
+                                val stock = repo.shoppingStock(selected).first()
+                                val pool = book.all.filter { RecipeTag.FAT_LOSS in it.tags }
+                                val plan = withContext(Dispatchers.Default) {
+                                    MealPlanner.plan(
+                                        List(7) { d.macros },
+                                        settings.copy(mealsPerDay = 5, distinctRecipes = 10,
+                                            seed = WeeklyPlanning.seed(settings.seed + generation, selected)),
+                                        pool, WeeklyPlanning(
+                                            previousRecipes = prior.days.flatten().filterNotNull().map { it.recipeKey }.toSet(),
+                                            stockGrams = stock, proteinFirst = true
+                                        )
+                                    )
+                                }
+                                if (plan == null) failed = true else repo.replaceSavedWeek(WeekBook.fromPlan(weekId, plan))
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (_: Exception) {
+                                failed = true
+                            } finally {
+                                generating = false
+                            }
+                        }
                     }) { Text(stringResource(R.string.nw_fill_cut)) }
-                    OutlinedButton(onClick = {
-                        scope.launch { val prev = repo.loadWeek(WeekBook.weekId(monday - 7)); if (!prev.isEmpty) repo.saveWeek(week.copyPlanFrom(prev)) }
+                    OutlinedButton(enabled = canUndo && !generating, onClick = { scope.launch { repo.undoSavedWeek(weekId) } }) {
+                        Text(stringResource(R.string.nu_undo_recipe_week))
+                    }
+                    OutlinedButton(enabled = !generating, onClick = {
+                        val selected = monday
+                        scope.launch {
+                            val prev = repo.loadWeek(WeekBook.weekId(selected - 7))
+                            if (!prev.isEmpty) repo.replaceSavedWeek(WeekBook(WeekBook.weekId(selected)).copyPlanFrom(prev))
+                        }
                     }) { Text(stringResource(R.string.nw_copy_prev)) }
-                    OutlinedButton(enabled = !week.isEmpty, onClick = { shopping = true }) { Text(stringResource(R.string.nu_shopping)) }
+                    OutlinedButton(onClick = { onShopping(monday) }) { Text(stringResource(R.string.nu_shopping)) }
                     OutlinedButton(enabled = !week.isEmpty, onClick = { confirmClear = true }) { Text(stringResource(R.string.nw_clear)) }
                 }
+                if (failed) Text(stringResource(R.string.nu_plan_impossible), color = MaterialTheme.colorScheme.error)
                 Text(stringResource(R.string.nw_cut_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
             }
+        }
+        if (lowProteinDays > 0) item {
+            Text(stringResource(R.string.nu_protein_gap_days, lowProteinDays), color = MaterialTheme.colorScheme.tertiary)
         }
         if (!week.isEmpty) item {
             val filledDays = (0..6).filter { i -> week.days[i].any { it != null } }
@@ -188,10 +238,6 @@ fun WeekTab(d: DerivedTargets, today: Long, book: RecipeBook, repo: NutritionRep
             onPick = { e -> save(week.set(day, slot, e)); editing = null },
             onDismiss = { editing = null }
         )
-    }
-    if (shopping) {
-        val from = if (isCurrent) WeekBook.dayIndex(today) else 0
-        ShoppingListDialog(remember(week, book, from) { week.shoppingList(book::resolve, from) }, if (from > 0) stringResource(R.string.nw_shopping_rest) else null) { shopping = false }
     }
     if (confirmClear) {
         AlertDialog(
@@ -265,32 +311,5 @@ private fun SlotDialog(book: RecipeBook, slot: Int, current: WeekEntry?, onPick:
                 TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
             }
         }
-    )
-}
-
-@Composable
-fun ShoppingListDialog(items: List<app.maximus.nutrition.domain.ShoppingItem>, subtitle: String?, onDismiss: () -> Unit) {
-    val de = isGerman()
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.nu_shopping)) },
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                var lastCat: Any? = null
-                items.forEach { item ->
-                    if (item.food.category != lastCat) {
-                        lastCat = item.food.category
-                        Text(foodCategoryLabel(item.food.category), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
-                    }
-                    Row {
-                        Text(if (de) item.food.nameDe else item.food.nameEn, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        Text(gramsLabel(item.grams), style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                Text(stringResource(R.string.nw_shopping_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
-            }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } }
     )
 }

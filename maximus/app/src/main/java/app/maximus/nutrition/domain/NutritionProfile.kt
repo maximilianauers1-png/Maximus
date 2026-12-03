@@ -142,12 +142,12 @@ object NutritionTargets {
             )
         }
         if (p.coachMode) {
-            val c = CoachEngine.targets(p.phase, body.weightKg, p.bodyFatPercent, p.coachAdjustKcal, adaptive?.takeIf { measuredTdee != null })
+            val c = CoachEngine.targets(p.phase, body.weightKg, p.bodyFatPercent, p.coachAdjustKcal, adaptive?.takeIf { measuredTdee != null }, p.proteinPerKg * body.weightKg)
             return DerivedTargets(bmr, tdee, if (measuredTdee != null) TdeeSource.ADAPTIVE else TdeeSource.FORMULA, projection, c.macros,
                 MacroCalculator.warnings(c.macros, body.weightKg), c.macros.kcal < bmr, c)
         }
         val kcal = p.kcalOverride ?: projection?.intakeKcal ?: tdee
-        val macros = MacroCalculator.targets(kcal, body.weightKg, p.proteinPerKg, p.fatPerKg)
+        val macros = MacroCalculator.targets(kcal, body.weightKg, if (kcal < tdee) maxOf(2.2, p.proteinPerKg) else p.proteinPerKg, p.fatPerKg)
         return DerivedTargets(bmr, tdee, if (measuredTdee != null) TdeeSource.ADAPTIVE else TdeeSource.FORMULA, projection, macros,
             MacroCalculator.warnings(macros, body.weightKg), kcal < bmr)
     }

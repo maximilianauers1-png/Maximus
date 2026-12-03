@@ -69,4 +69,18 @@
     <string name="nu_delete_meal_title">Mahlzeit aus dem Tagebuch löschen?</string>
     <string name="nu_use_latest_weight">Letzte Wiegung übernehmen · %1$s kg</string>
     <string name="nu_goal_range">Prüfe deine Werte. Gib für ein Gewichtsziel auch eine Dauer in Wochen an.</string>
+    <string name="nu_new_recipe_week">Neue Rezeptwoche</string>
+    <string name="nu_undo_recipe_week">Letzte Generation rückgängig</string>
+    <string name="nu_protein_gap_days">An %1$d Tagen liegt der Plan unter deinem Proteinziel.</string>
+    <string name="nu_swipe_shopping">Nach links wischen für den Einkauf der Folgewoche.</string>
+    <string name="nu_stock">Vorräte für diese Woche</string>
+    <string name="nu_stock_suggest">Für %1$d Lebensmittel sind Restmengen aus der Vorwoche möglich.</string>
+    <string name="nu_stock_used">Vorrat bei %1$d Zutaten eingeplant und vom Einkauf abgezogen.</string>
+    <string name="nu_stock_edit">Vorräte prüfen und eintragen</string>
+    <string name="nu_stock_covers_week">Deine bestätigten Vorräte decken die Einkaufsliste.</string>
+    <string name="nu_stock_help">Trage nur ein, was tatsächlich noch vorhanden und verwendbar ist. Mit 0 g entfernst du den Vorrat für diese Woche.</string>
+    <string name="nu_stock_search">Lebensmittel suchen</string>
+    <string name="nu_stock_confirmed">%1$d g bestätigt</string>
+    <string name="nu_stock_possible">Möglicher Rest: %1$d g</string>
+    <string name="nu_stock_grams">Verwendbarer Bestand</string>
 </resources>

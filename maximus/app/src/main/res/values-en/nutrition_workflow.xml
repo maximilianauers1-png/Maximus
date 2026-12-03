@@ -69,4 +69,18 @@
     <string name="nu_delete_meal_title">Remove meal from the journal?</string>
     <string name="nu_use_latest_weight">Use latest weigh-in · %1$s kg</string>
     <string name="nu_goal_range">Check your entries. Set a duration in weeks when entering a goal weight.</string>
+    <string name="nu_new_recipe_week">Generate a recipe week</string>
+    <string name="nu_undo_recipe_week">Undo last generation</string>
+    <string name="nu_protein_gap_days">The plan falls short of your protein target on %1$d days.</string>
+    <string name="nu_swipe_shopping">Swipe left to shop for next week.</string>
+    <string name="nu_stock">Stock for this week</string>
+    <string name="nu_stock_suggest">Possible leftovers from the previous week for %1$d foods.</string>
+    <string name="nu_stock_used">Stock is used and deducted for %1$d ingredients.</string>
+    <string name="nu_stock_edit">Review and enter stock</string>
+    <string name="nu_stock_covers_week">Your confirmed stock covers the shopping list.</string>
+    <string name="nu_stock_help">Enter only what you actually still have and can use. Enter 0 g to remove stock for this week.</string>
+    <string name="nu_stock_search">Find food</string>
+    <string name="nu_stock_confirmed">%1$d g confirmed</string>
+    <string name="nu_stock_possible">Possible leftover: %1$d g</string>
+    <string name="nu_stock_grams">Usable stock</string>
 </resources>

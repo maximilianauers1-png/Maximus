@@ -20,6 +20,22 @@ data class PlanSettings(
     }
 }
 
+data class WeeklyPlanning(
+    val previousRecipes: Set<String> = emptySet(),
+    val stockGrams: Map<String, Double> = emptyMap(),
+    val proteinFirst: Boolean = false,
+    val substantialMains: Boolean = true
+) {
+    companion object {
+        const val MAIN_MEAT_FISH_GRAMS = 150.0
+        fun seed(base: Long, monday: Long): Long = base xor (monday * 1_000_003L)
+    }
+}
+
+fun Recipe.meatFishGrams(): Double = items.sumOf { (key, grams) ->
+    if (Foods.byKey[key]?.category == FoodCategory.MEAT_FISH) grams else 0.0
+}
+
 data class PlannedMeal(val type: MealType, val recipe: Recipe, val portions: Double) {
     val nutrients: Nutrients get() = recipe.nutrients * portions
 }
@@ -93,21 +109,51 @@ object MealPlanner {
     fun plan(target: MacroTargets, s: PlanSettings, recipes: List<Recipe> = Recipes.all, days: Int = 7): WeekPlan? =
         plan(List(days) { target }, s, recipes)
 
-    fun plan(targets: List<MacroTargets>, s: PlanSettings, recipes: List<Recipe> = Recipes.all): WeekPlan? {
+    fun plan(
+        targets: List<MacroTargets>,
+        s: PlanSettings,
+        recipes: List<Recipe> = Recipes.all,
+        weekly: WeeklyPlanning? = null
+    ): WeekPlan? {
         val slots = slots(s.mealsPerDay)
         val perType = slots.groupingBy { it }.eachCount()
-        val candidates = eligible(recipes, s).groupBy { it.type }
+        val substantial = weekly?.substantialMains == true && !s.vegetarianOnly
+        val candidates = eligible(recipes, s).filter {
+            !substantial || it.type != MealType.MAIN || it.meatFishGrams() >= 100.0
+        }.groupBy { it.type }
         if (perType.keys.any { candidates[it].isNullOrEmpty() }) return null
+        val previousStaples = weekly?.previousRecipes.orEmpty().flatMap { key ->
+            recipes.firstOrNull { it.key == key }?.mainIngredients().orEmpty()
+        }.toSet()
         val sizes = poolSizes(perType, s.distinctRecipes, candidates.mapValues { it.value.size })
         val rnd = Random(s.seed)
         var best: WeekPlan? = null
         repeat(SAMPLES) {
             val pools = sizes.mapValues { (t, n) -> candidates.getValue(t).shuffled(rnd).take(n) }
-            val plan = assemble(slots, pools, targets)
-            if (best == null || plan.cost < best.cost) best = plan
+            val plan = assemble(slots, pools, targets, weekly, substantial)
+            var adjustedCost = plan.cost
+            if (weekly != null) {
+                val keys = pools.values.flatten().map { it.key }.toSet()
+                adjustedCost += 0.35 * keys.count { it in weekly.previousRecipes }
+                if (previousStaples.isNotEmpty()) {
+                    val staples = pools[MealType.MAIN].orEmpty().flatMap { it.mainIngredients() }.toSet()
+                    adjustedCost -= 0.12 * staples.count { it !in previousStaples }
+                }
+                if (weekly.stockGrams.isNotEmpty()) {
+                    val used = shoppingList(plan).sumOf { item ->
+                        minOf(item.grams, weekly.stockGrams[item.food.key] ?: 0.0)
+                    }
+                    // Bound the stock preference so that it cannot override nutrition or freeze variety.
+                    adjustedCost -= minOf(1.25, used / 600.0)
+                }
+            }
+            if (best == null || adjustedCost < best.cost) best = plan.copy(cost = adjustedCost)
         }
         return best
     }
+
+    private fun Recipe.mainIngredients(): List<String> = if (type != MealType.MAIN) emptyList()
+        else items.filter { (_, grams) -> grams >= 80.0 }.map { (key, _) -> key }
 
     /** n_t = max(1, round(D · c_t / Σc)), capped by the number of candidates. */
     fun poolSizes(perType: Map<MealType, Int>, distinct: Int, available: Map<MealType, Int>): Map<MealType, Int> {
@@ -115,7 +161,10 @@ object MealPlanner {
         return perType.mapValues { (t, c) -> max(1, (distinct.toDouble() * c / total).roundToInt()).coerceAtMost(available[t] ?: 1) }
     }
 
-    private fun assemble(slots: List<MealType>, pools: Map<MealType, List<Recipe>>, targets: List<MacroTargets>): WeekPlan {
+    private fun assemble(
+        slots: List<MealType>, pools: Map<MealType, List<Recipe>>, targets: List<MacroTargets>,
+        weekly: WeeklyPlanning?, substantial: Boolean
+    ): WeekPlan {
         var cost = 0.0
         val out = ArrayList<PlannedDay>(targets.size)
         for ((d, target) in targets.withIndex()) {
@@ -128,12 +177,64 @@ object MealPlanner {
             }
             val raw = picks.fold(Nutrients.ZERO) { a, (_, r) -> a + r.nutrients }
             val s = (Math.round(target.kcal / raw.kcal * 20.0) / 20.0).coerceIn(MIN_PORTION, MAX_PORTION)
-            val day = PlannedDay(picks.map { (t, r) -> PlannedMeal(t, r, s) })
+            val day = if (weekly == null) PlannedDay(picks.map { (t, r) -> PlannedMeal(t, r, s) })
+                else balanceDay(picks, target, s, substantial, weekly.proteinFirst)
             cost += dayCost(day.totals, target)
+            if (weekly?.proteinFirst == true && target.proteinG > 0) {
+                val deficit = (1 - day.totals.proteinG / target.proteinG).coerceAtLeast(0.0)
+                cost += 20 * deficit + 75 * deficit * deficit
+            }
             out += day
         }
         return WeekPlan(out, cost)
     }
+
+    private fun balanceDay(
+        picks: List<Pair<MealType, Recipe>>, target: MacroTargets, initial: Double,
+        substantial: Boolean, proteinFirst: Boolean
+    ): PlannedDay {
+        val nutrients = picks.map { it.second.nutrients }
+        val floor = picks.map { (type, recipe) ->
+            if (substantial && type == MealType.MAIN) max(MIN_PORTION, WeeklyPlanning.MAIN_MEAT_FISH_GRAMS / recipe.meatFishGrams())
+            else MIN_PORTION
+        }
+        val portions = DoubleArray(picks.size) { max(initial, floor[it]) }
+        var kcal = portions.indices.sumOf { portions[it] * nutrients[it].kcal }
+        var protein = portions.indices.sumOf { portions[it] * nutrients[it].proteinG }
+        val densityOrder = portions.indices.sortedBy { nutrients[it].proteinG / nutrients[it].kcal }
+        // Keep the main portion floors. Start by trimming the least protein-dense extras.
+        for (i in densityOrder) {
+            val energy = nutrients[i].kcal
+            if (energy <= 0 || kcal <= target.kcal) continue
+            val change = minOf((kcal - target.kcal) / energy, portions[i] - floor[i])
+            portions[i] -= change
+            kcal -= change * energy
+            protein -= change * nutrients[i].proteinG
+        }
+        if (proteinFirst && kcal <= target.kcal + 0.01) {
+            for (high in densityOrder.asReversed()) for (low in densityOrder) {
+                val increment = nutrients[high].proteinG / nutrients[high].kcal -
+                    nutrients[low].proteinG / nutrients[low].kcal
+                if (increment <= 0.0 || !increment.isFinite() || protein >= target.proteinG + 0.5) continue
+                val energy = minOf(
+                    (target.proteinG + 0.5 - protein) / increment,
+                    (MAX_PORTION - portions[high]) * nutrients[high].kcal,
+                    (portions[low] - floor[low]) * nutrients[low].kcal
+                )
+                portions[high] += energy / nutrients[high].kcal
+                portions[low] -= energy / nutrients[low].kcal
+                protein += energy * increment
+            }
+        }
+        return PlannedDay(picks.mapIndexed { i, (type, recipe) -> PlannedMeal(type, recipe, portions[i]) })
+    }
+
+    /** Unused past purchases are suggestions. Only stock confirmed for this week reduces the list. */
+    fun netShopping(gross: List<ShoppingItem>, confirmedStock: Map<String, Double>): List<ShoppingItem> =
+        gross.mapNotNull { item ->
+            val toBuy = item.grams - (confirmedStock[item.food.key] ?: 0.0)
+            if (toBuy > 0.5) item.copy(grams = toBuy) else null
+        }
 
     fun dayCost(n: Nutrients, t: MacroTargets): Double {
         fun sq(a: Double, b: Double) = if (b <= 0) 0.0 else (a / b - 1).let { it * it }

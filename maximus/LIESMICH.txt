@@ -1,4 +1,4 @@
-MAXIMUS - Gesamtpaket (Version 0.11.5-p10, Datenbankversion 5)
+MAXIMUS - Gesamtpaket (Version 0.11.6-p10, Datenbankversion 5)
 
 Dieses Paket enthaelt das KOMPLETTE Projekt in einem Stueck. Es ersetzt alle
 frueheren Teilpakete (p2, p1-update, p3-update, ritterbild, p4-update,
@@ -49,13 +49,20 @@ NEU in 0.11.3: Spieltisch fuer D&D
   werden im Kampfstand gefuehrt. Der Spieltisch oeffnet den Live-Charakterbogen.
 - Unter Kampf bleibt auch der Begegnungsplaner erreichbar.
 
+NEU in 0.11.6: Abwechslungsreichere Rezeptwochen
+- Unter Plan direkt eine neue Rezeptwoche erzeugen oder die letzte Generation rueckgaengig machen.
+- In der Einkaufsliste nach links zur Folgewoche wischen. Bestaetigte Vorraete fuer die
+  ausgewaehlte Woche werden abgezogen und bei der naechsten Generierung bevorzugt.
+- Im Abnehmplan zaehlt das taegliche Proteinziel staerker. Ohne vegetarischen Filter
+  werden Hauptmahlzeiten mit substanziellen Fleisch- oder Fischportionen geplant.
+
 NEU: Ernaehrung mit Tagesuebersicht, Wochen-Generator, Einkaufsliste und Vorkochen.
 Coach und gespeicherte Wochen bleiben ueber die Tagesuebersicht erreichbar.
 Der Ernaehrungscoach basiert auf dem Plan von Mikkel Leicht.
 - Reiter "Coach": Coach-Plan (3700 kcal, 205 g P, 475 g K, 110 g F, 5 Mahlzeiten, ~103 SEK/Tag)
   als Erhaltungsbasis. Phasen: Erhaltung, Rekomposition (-0,25 %/Woche), Definition (-0,7 %/Woche),
   Diaetpause. Defizit = Rate x Gewicht x 7700/7, hoechstens 25 % unter Erhaltung; Protein steigt
-  auf 2,8 g/kg fettfreie Masse, Fett 25 % der Energie, Kohlenhydrate tragen den Rest.
+  auf 3,0 g/kg fettfreie Masse, Fett 25 % der Energie, Kohlenhydrate tragen den Rest.
 - Woechentlicher Check-in: Gewichtstrend der letzten 14 Tage (Regression), Abgleich mit der
   Zielrate, Empfehlung in 25-kcal-Schritten (hoechstens +-250 kcal pro Woche). Erst Einhaltung
   pruefen, dann am Ziel drehen. Hinweise auf zu wenig Protein, zu schnellen Verlust, Diaetpause.

@@ -106,7 +106,7 @@ object CoachEngine {
      *   E_m  = coach maintenance (or log-calibrated TDEE when σ < 200 kcal),
      *   D    = −r* · m · ρ / (7 · 100),  limited to 25 % of E_m,
      *   E    = E_m − D + A        (A = accepted check-in corrections),
-     *   P    = max(P_coach, k_P · FFM) with k_P = 2.5 (recomp) / 2.8 (cut) g/kg FFM
+     *   P    = max(P_coach, k_P · FFM) with k_P = 2.5 (recomp) / 3.0 (cut) g/kg FFM
      *          (Helms 2014: 2.3–3.1 g/kg FFM in a deficit); FFM ≈ 0.85 m if body fat is unknown,
      *   F    = clamp(0.25 E / 9, 0.8 m, F_coach)  in a deficit; F_coach at maintenance,
      *   C    = (E − 4P − 9F) / 4  (training fuel keeps the remainder).
@@ -118,7 +118,8 @@ object CoachEngine {
         weightKg: Double,
         bodyFatPercent: Double?,
         adjustment: Double,
-        calibratedTdee: TdeeEstimate? = null
+        calibratedTdee: TdeeEstimate? = null,
+        minimumProteinG: Double = 0.0
     ): CoachTargets {
         val calibrated = calibratedTdee != null && calibratedTdee.sigma.isFinite() && calibratedTdee.sigma < 200.0
         val em = if (calibrated) calibratedTdee!!.tdee else CoachPlan.KCAL
@@ -126,8 +127,8 @@ object CoachEngine {
         val deficit = min(-phase.targetRatePercent / 100.0 * weightKg * RHO / 7.0, MAX_DEFICIT_FRACTION * em).coerceAtLeast(0.0)
         val e = (em - deficit + adjustment).coerceIn((1 - MAX_DEFICIT_FRACTION) * em, em + 1000.0)
         val macros = if (deficit == 0.0 && adjustment == 0.0 && !calibrated) CoachPlan.targets else {
-            val kP = when (phase) { CoachPhase.CUT -> 2.8; CoachPhase.RECOMP -> 2.5; else -> 0.0 }
-            val p = max(CoachPlan.PROTEIN_G, kP * ffm)
+            val kP = when (phase) { CoachPhase.CUT -> 3.0; CoachPhase.RECOMP -> 2.5; else -> 0.0 }
+            val p = maxOf(CoachPlan.PROTEIN_G, kP * ffm, if (phase == CoachPhase.CUT) minimumProteinG else 0.0)
             val f = if (deficit > 0) (0.25 * e / 9.0).coerceIn(min(0.8 * weightKg, CoachPlan.FAT_G), CoachPlan.FAT_G) else CoachPlan.FAT_G
             val c = (e - Atwater.PROTEIN * p - Atwater.FAT * f) / Atwater.CARB
             MacroTargets(e, p, f, c, 14.0 * e / 1000.0)

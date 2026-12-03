@@ -41,6 +41,35 @@ class MealPlannerTest {
         }
     }
 
+    @Test fun successiveWeeksRotateMainsAndKeepStrongmanProtein() {
+        val goal = CoachEngine.targets(CoachPhase.CUT, 120.0, 20.0, 0.0).macros
+        val days = List(7) { goal }
+        val settings = PlanSettings(mealsPerDay = 5, distinctRecipes = 10)
+        val start = WeekBook.monday(20790)
+        val first = MealPlanner.plan(days, settings.copy(seed = WeeklyPlanning.seed(1L, start)),
+            Recipes.fatLoss, WeeklyPlanning(proteinFirst = true))!!
+        fun keys(plan: WeekPlan) = plan.days.flatMap { it.meals }.filter { it.type == MealType.MAIN }
+            .map { it.recipe.key }.toSet()
+        val second = MealPlanner.plan(days, settings.copy(seed = WeeklyPlanning.seed(1L, start + 7)),
+            Recipes.fatLoss, WeeklyPlanning(previousRecipes = keys(first), proteinFirst = true))!!
+        assertTrue(keys(second).any { it !in keys(first) })
+        for (day in second.days) {
+            assertTrue("planned ${day.totals.proteinG}, target ${goal.proteinG}", day.totals.proteinG + 1 >= goal.proteinG)
+            assertTrue(abs(day.totals.kcal / goal.kcal - 1) < 0.03)
+            val mains = day.meals.filter { it.type == MealType.MAIN }
+            assertTrue(mains.all { it.recipe.meatFishGrams() * it.portions >= 149.99 })
+        }
+    }
+
+    @Test fun confirmedStockMayCoverPartOrAllOfTheWeeklyShopping() {
+        val oats = Foods.byKey.getValue("oats")
+        val rice = Foods.byKey.getValue("rice")
+        val gross = listOf(ShoppingItem(oats, 600.0), ShoppingItem(rice, 220.0))
+        assertEquals(gross, MealPlanner.netShopping(gross, emptyMap()))
+        assertEquals(listOf(ShoppingItem(oats, 350.0)),
+            MealPlanner.netShopping(gross, mapOf("oats" to 250.0, "rice" to 300.0)))
+    }
+
     @Test fun foodDatabaseIsConsistent() {
         assertEquals(141, Foods.all.size)
         assertEquals(Foods.all.size, Foods.byKey.size)

@@ -81,6 +81,8 @@ internal fun PlanTab(
     book: RecipeBook,
     onEdit: ((PlanSettings) -> PlanSettings) -> Unit,
     onReroll: () -> Unit,
+    canUndo: Boolean,
+    onUndo: () -> Unit,
     onShopping: () -> Unit,
     onSavedWeek: () -> Unit,
     onMeal: (Int, Int) -> Unit
@@ -98,9 +100,13 @@ internal fun PlanTab(
         item {
             NutritionHeading(stringResource(R.string.nu_tab_plan))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                GlyphButton(Glyph.CHEVRON_LEFT, stringResource(R.string.nu_previous_week), { onWeekChange(0) }, enabled = weekOffset > 0)
+                GlyphButton(Glyph.CHEVRON_LEFT, stringResource(R.string.nu_previous_week), { onWeekChange(weekOffset - 1) }, enabled = weekOffset > -104)
                 Text(weekRange(weekStart), modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                GlyphButton(Glyph.CHEVRON_RIGHT, stringResource(R.string.nu_next_week), { onWeekChange(1) }, enabled = weekOffset == 0)
+                GlyphButton(Glyph.CHEVRON_RIGHT, stringResource(R.string.nu_next_week), { onWeekChange(weekOffset + 1) }, enabled = weekOffset < 104)
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.Button(onClick = onReroll, enabled = !loading) { Text(stringResource(R.string.nu_new_recipe_week)) }
+                OutlinedButton(onClick = onUndo, enabled = canUndo && !loading) { Text(stringResource(R.string.nu_undo_recipe_week)) }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onShopping, enabled = plan != null) { Text(stringResource(R.string.nu_shopping)) }
@@ -110,7 +116,7 @@ internal fun PlanTab(
                 }
             }
         }
-        if (showSettings) item { PlannerSettings(settings, goals, onEdit, onReroll) }
+        if (showSettings) item { PlannerSettings(settings, goals, onEdit) }
         item {
             LazyRow(state = dayListState, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 items(7) { index ->
@@ -139,6 +145,12 @@ internal fun PlanTab(
                 if (planned != null) Text(macroLine(planned.totals), style = MaterialTheme.typography.titleSmall)
             }
         }
+        val lowProteinDays = plan?.days?.withIndex()?.count { (index, value) ->
+            value.totals.proteinG + 1 < goals[index].proteinG
+        } ?: 0
+        if (lowProteinDays > 0) item {
+            Text(stringResource(R.string.nu_protein_gap_days, lowProteinDays), color = MaterialTheme.colorScheme.tertiary)
+        }
         if (plan == null || planned == null) {
             if (!loading) item { EmptyState(stringResource(R.string.nu_plan_impossible)) }
         } else {
@@ -161,7 +173,7 @@ internal fun PlanTab(
 }
 
 @Composable
-private fun PlannerSettings(settings: PlanSettings, goals: List<MacroTargets>, onEdit: ((PlanSettings) -> PlanSettings) -> Unit, onReroll: () -> Unit) {
+private fun PlannerSettings(settings: PlanSettings, goals: List<MacroTargets>, onEdit: ((PlanSettings) -> PlanSettings) -> Unit) {
     val locale = LocalConfiguration.current.locales[0]
     var distinct by remember(settings.distinctRecipes) { mutableFloatStateOf(settings.distinctRecipes.toFloat()) }
     var boost by remember(settings.trainingCarbBoostG) { mutableFloatStateOf(settings.trainingCarbBoostG.toFloat()) }
@@ -215,6 +227,5 @@ private fun PlannerSettings(settings: PlanSettings, goals: List<MacroTargets>, o
         if (settings.trainingCarbBoostG > 0 && goals.map { it.carbG }.distinct().size <= 1) {
             Text(stringResource(R.string.nu_carb_boost_unavailable), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
         }
-        OutlinedButton(onClick = onReroll) { Text(stringResource(R.string.nu_reroll)) }
     }
 }
