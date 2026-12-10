@@ -119,6 +119,10 @@ object DndCodec {
         o.put("appearance", b.appearance)
         o.put("backstory", b.backstory)
         o.put("notes", b.notes)
+        o.put("spellClasses", JSONObject().apply { b.spellClasses.forEach { (k, v) -> put(k, v) } })
+        o.put("portrait", b.portrait)
+        o.put("portraitTint", b.portraitTint)
+        o.put("guide", b.guideKey ?: JSONObject.NULL)
         return o.toString()
     }
 
@@ -214,7 +218,13 @@ object DndCodec {
             flaws = o.optString("flaws", ""),
             appearance = o.optString("appearance", ""),
             backstory = o.optString("backstory", ""),
-            notes = o.optString("notes", "")
+            notes = o.optString("notes", ""),
+            spellClasses = o.optJSONObject("spellClasses")?.let { m ->
+                m.keys().asSequence().mapNotNull { k -> m.optString(k).takeIf { it.isNotBlank() }?.let { k to it } }.toMap()
+            } ?: emptyMap(),
+            portrait = o.optString("portrait", ""),
+            portraitTint = o.optInt("portraitTint", 0).coerceAtLeast(0),
+            guideKey = if (o.isNull("guide")) null else o.optString("guide").ifBlank { null }
         )
     }
 
@@ -257,7 +267,7 @@ object DndCodec {
             (0 until arr.length()).mapNotNull { i ->
                 val a = arr.optJSONObject(i) ?: return@mapNotNull null
                 MonsterAction(
-                    a.optString("name", "Angriff"),
+                    a.optString("name", "Attack"),
                     if (a.isNull("bonus")) null else a.optInt("bonus"),
                     a.optString("reach", "1,5 m"),
                     a.optString("damage", "1d6"),

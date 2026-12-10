@@ -157,7 +157,7 @@ fun InitiativeTab(
                                 )
                             }
                         }
-                        TextButton(onClick = { editingId = entry.id }) { Text(stringResource(R.string.edit)) }
+                        TextButton(onClick = { editingId = entry.id }) { Text("Edit") }
                     }
                     if (entry.maxHp != null) {
                         OutlinedButton(onClick = { hpId = entry.id }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
@@ -206,7 +206,7 @@ fun InitiativeTab(
                     Text(stringResource(R.string.dnd_combat_reset), color = MaterialTheme.colorScheme.error)
                 }
             },
-            dismissButton = { TextButton(onClick = { reset = false }) { Text(stringResource(R.string.cancel)) } }
+            dismissButton = { TextButton(onClick = { reset = false }) { Text("Cancel") } }
         )
     }
 }
@@ -279,9 +279,9 @@ private fun CombatantDialog(
             Button(enabled = valid, onClick = {
                 if (order != null) onSave(Combatant(entry?.id ?: UUID.randomUUID().toString(), name.trim(), order,
                     maximum, maximum?.let { current ?: it }))
-            }) { Text(stringResource(R.string.save)) }
+            }) { Text("Save") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }
 
@@ -317,6 +317,6 @@ internal fun HpDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } }
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

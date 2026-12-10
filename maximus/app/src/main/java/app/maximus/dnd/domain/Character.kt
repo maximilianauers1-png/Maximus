@@ -101,7 +101,15 @@ data class CharacterBuild(
     val flaws: String = "",
     val appearance: String = "",
     val backstory: String = "",
-    val notes: String = ""
+    val notes: String = "",
+    /** Which class learned a spell (spell key to class key). Spells missing here go to the best fitting class. */
+    val spellClasses: Map<String, String> = emptyMap(),
+    /** Portrait illustration ("" picks one from class and species), see the portrait art in the UI. */
+    val portrait: String = "",
+    /** Index of the portrait's accent colour. */
+    val portraitTint: Int = 0,
+    /** Build guide the character follows; the level-up screen offers the guide's next step. */
+    val guideKey: String? = null
 ) {
     val totalLevel: Int get() = classes.sumOf { it.level }.coerceIn(1, Rules.MAX_LEVEL)
     val mainClassKey: String get() = classes.maxByOrNull { it.level }?.classKey ?: "fighter"
@@ -145,6 +153,72 @@ data class SpellcastingBlock(
     val spellsPrepared: Int?
 )
 
+/** One block of the spell list: the spells a single class (or the species) casts, with its numbers. */
+data class SpellGroup(
+    /** Class key, [SpellOwnership.SPECIES] or [SpellOwnership.OTHER]. */
+    val key: String,
+    val title: String,
+    val ability: Ability?,
+    val saveDc: Int?,
+    val attackBonus: Int?,
+    val spells: List<Spell>,
+    /** Spell keys that are always available (species spells) rather than chosen. */
+    val note: String = ""
+)
+
+/**
+ * Multiclass spell bookkeeping. Every known spell belongs to exactly one source: the class that
+ * learned it (explicit choice in [CharacterBuild.spellClasses], otherwise the highest-level caster
+ * class whose list contains it), the species (innate spells), or "other" (feats, homebrew picks).
+ * A Wizard 17 / Warlock 1 therefore shows wizard spells with INT and DC from INT next to warlock
+ * spells with CHA, each with its own save DC and attack bonus.
+ */
+object SpellOwnership {
+    const val SPECIES = "species"
+    const val OTHER = "other"
+
+    fun casterKeys(b: CharacterBuild): List<String> =
+        b.classes.map { it.classKey }.filter { SrdClasses.byKey[it]?.spellcasting != null }
+
+    fun classFor(b: CharacterBuild, spell: Spell): String {
+        val casters = casterKeys(b)
+        b.spellClasses[spell.key]?.let { if (it in casters || it == OTHER) return it }
+        val owners = casters.filter { it in spell.classes }
+        return owners.maxByOrNull { b.levelOf(it) } ?: OTHER
+    }
+
+    /** Classes of this character that could have learned [spell]. */
+    fun candidates(b: CharacterBuild, spell: Spell): List<String> = casterKeys(b).filter { it in spell.classes }
+
+    fun innateSpells(race: Race, level: Int): List<Spell> =
+        race.innateSpells.filter { it.first <= level }.mapNotNull { Spells.byKey[it.second] }
+
+    fun groups(b: CharacterBuild, race: Race, casting: List<SpellcastingBlock>, mods: Map<Ability, Int>, prof: Int): List<SpellGroup> {
+        val known = b.spellKeys.mapNotNull { Spells.byKey[it] }
+        val byOwner = known.groupBy { classFor(b, it) }
+        val order = compareBy<Spell>({ it.level }, { it.name })
+        val out = ArrayList<SpellGroup>()
+        casting.forEach { block ->
+            val spells = byOwner[block.classKey].orEmpty().sortedWith(order)
+            out += SpellGroup(block.classKey, "${block.className} spells", block.ability, block.saveDc, block.attackBonus, spells)
+        }
+        val innate = innateSpells(race, b.totalLevel)
+        if (innate.isNotEmpty()) {
+            val ability = race.innateAbilities.maxByOrNull { mods.getValue(it) } ?: Ability.CHA
+            val mod = mods.getValue(ability)
+            out += SpellGroup(SPECIES, "${race.name} magic", ability, Rules.spellSaveDc(prof, mod), prof + mod,
+                innate.sortedWith(order), "Species spells, always known.")
+        }
+        val other = byOwner[OTHER].orEmpty().sortedWith(order)
+        if (other.isNotEmpty()) {
+            val best = casting.maxByOrNull { it.attackBonus }
+            out += SpellGroup(OTHER, "Other spells", best?.ability, best?.saveDc, best?.attackBonus, other,
+                "Feats, items or spells outside your class lists.")
+        }
+        return out
+    }
+}
+
 data class CharacterSheet(
     val build: CharacterBuild,
     val race: Race,
@@ -178,7 +252,9 @@ data class CharacterSheet(
     val carriedLb: Double,
     val features: List<Pair<String, ClassFeature>>,
     val feats: List<Feat>,
-    val warnings: List<String>
+    val warnings: List<String>,
+    /** Known spells split by the class (or species) that casts them. */
+    val spellGroups: List<SpellGroup> = emptyList()
 ) {
     val classLine: String
         get() = classes.joinToString(" / ") { (c, cl) ->
@@ -317,6 +393,7 @@ object CharacterBuilder {
         if (b.shield) { ac += SrdEquipment.shield.baseAc; acNote += " + shield" }
         if ("defense" in b.fightingStyles && !unarmoured) { ac += 1; acNote += " + Defense style" }
         ac += effectValue(b, "ac")
+        if (race.acBonus != 0) { ac += race.acBonus; acNote += " + ${race.name}" }
         if (armor.strRequired > 0 && scores.getValue(Ability.STR) < armor.strRequired) {
             warnings += "${armor.name} requires Strength ${armor.strRequired}; your speed drops by 10 ft."
         }
@@ -439,6 +516,16 @@ object CharacterBuilder {
         if (b.metamagicKeys.size > metamagicLimit) warnings += "${b.metamagicKeys.size} metamagic options chosen, $metamagicLimit allowed."
         if ("agonizing_blast" in b.invocationKeys && "eldritch_blast" !in b.spellKeys) warnings += "Agonizing Blast needs the eldritch blast cantrip."
 
+        casting.forEach { block ->
+            val mine = b.spellKeys.mapNotNull { Spells.byKey[it] }.filter { SpellOwnership.classFor(b, it) == block.classKey }
+            val cantrips = mine.count { it.level == 0 }
+            if (cantrips > block.cantripsKnown) warnings += "${block.className}: $cantrips cantrips chosen, ${block.cantripsKnown} allowed."
+            block.spellsKnown?.let { k ->
+                val leveled = mine.count { it.level > 0 }
+                if (leveled > k) warnings += "${block.className}: $leveled spells known, $k allowed."
+            }
+        }
+
         val features = classPairs.flatMap { (c, cl) ->
             val own = c.features.filter { it.level <= cl.level }.map { c.name to it }
             val sub = cl.subclassKey?.let { k ->
@@ -456,19 +543,22 @@ object CharacterBuilder {
             build = b, race = race, background = background, classes = classPairs,
             scores = scores, modifiers = mods, proficiency = prof,
             maxHp = hp, hitDice = hitDice, armorClass = ac, armorNote = acNote,
-            initiative = dexMod + effectValue(b, "init") + if ("alert" in b.featKeys) prof else 0,
+            initiative = dexMod + effectValue(b, "init") + (if ("alert" in b.featKeys) prof else 0) +
+                (if (race.initiativeProficiency) prof else 0),
             speed = speed, darkvision = race.darkvision,
             saves = saves, saveProficiencies = saveProfs, skills = skills,
             passivePerception = passive(Skill.PERCEPTION), passiveInvestigation = passive(Skill.INVESTIGATION),
             passiveInsight = passive(Skill.INSIGHT),
             attacks = attackLines,
             spellAttacks = SpellAttacks.lines(b, mods, prof, casting, attackLines),
-            resources = ClassResources.of(b, mods, prof),
+            resources = ClassResources.of(b, mods, prof) +
+                race.resources.map { (name, uses) -> name to uses.replace("{PB}", "$prof") },
             spellcasting = casting,
             spellSlots = SpellSlots.slots(b.classes), pactSlots = SpellSlots.pactSlots(b.levelOf("warlock")),
             carryCapacityLb = 15.0 * scores.getValue(Ability.STR) * sizeFactor(race.size),
             carriedLb = carried,
-            features = features, feats = b.featKeys.mapNotNull { SrdFeats.byKey[it] }, warnings = warnings
+            features = features, feats = b.featKeys.mapNotNull { SrdFeats.byKey[it] }, warnings = warnings,
+            spellGroups = SpellOwnership.groups(b, race, casting, mods, prof)
         )
     }
 

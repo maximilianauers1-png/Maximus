@@ -126,18 +126,6 @@ fun DiceTab(services: AppServices) {
                 PRESETS.forEach { p -> AssistChip(onClick = { expression = p }, label = { Text(p, fontFamily = FontFamily.Monospace) }) }
             }
         }
-        item {
-            val bubble by services.dnd.bubbleEnabled.collectAsState(initial = true)
-            PlateCard {
-                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Floating dice bubble", style = MaterialTheme.typography.titleMedium)
-                        Text("A draggable d20 on character and rules screens; tap it to open the quick-roll window.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(checked = bubble, onCheckedChange = { on -> scope.launch { services.dnd.setBubbleEnabled(on) } })
-                }
-            }
-        }
         if (lastRolls.isNotEmpty()) item { ResultCard(lastRolls) }
         if (showStats && distribution != null) item { StatsCard(distribution, truncation) }
         item {

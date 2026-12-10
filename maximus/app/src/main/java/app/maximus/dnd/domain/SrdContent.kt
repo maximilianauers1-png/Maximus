@@ -44,7 +44,19 @@ data class Race(
     val extraSkillChoices: Int = 0,
     val languages: List<String> = emptyList(),
     val traits: List<Trait> = emptyList(),
-    val source: ContentSource = ContentSource.SRD51
+    val source: ContentSource = ContentSource.SRD51,
+    /** Creature type; most species are Humanoid, some lineages (Hexblood, Fairy, Satyr) are Fey. */
+    val creatureType: String = "Humanoid",
+    /** Spells the species grants: (character level from which it is available, spell key). */
+    val innateSpells: List<Pair<Int, String>> = emptyList(),
+    /** Abilities the player may cast innate spells with; the sheet uses the highest of them. */
+    val innateAbilities: List<Ability> = listOf(Ability.INT, Ability.WIS, Ability.CHA),
+    /** Limited-use species features: name to uses. "{PB}" is replaced by the proficiency bonus. */
+    val resources: List<Pair<String, String>> = emptyList(),
+    /** Flat armour class bonus (Warforged integrated protection). */
+    val acBonus: Int = 0,
+    /** Adds the proficiency bonus to initiative (Harengon). */
+    val initiativeProficiency: Boolean = false
 )
 
 enum class HitDie(val sides: Int) { D6(6), D8(8), D10(10), D12(12) }
@@ -347,7 +359,7 @@ object SrdRaces {
                 t("Darkvision 60 ft", "See 60 ft in darkness as if dim light."),
                 t("Draconic Flight", "From 5th level, bonus action to sprout wings for 10 minutes, flying speed equal to your speed; once per long rest.")
             ))
-    )
+    ) + SupplementLineages.all + HomebrewLineages.all
 
     val byKey = all.associateBy { it.key }
     val groups: List<String> = all.map { it.group }.distinct()

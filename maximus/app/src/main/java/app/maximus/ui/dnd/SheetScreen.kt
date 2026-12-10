@@ -63,6 +63,9 @@ import app.maximus.dnd.domain.MetamagicOptions
 import app.maximus.dnd.domain.PactBoons
 import app.maximus.dnd.domain.Spell
 import app.maximus.dnd.domain.Spells
+import app.maximus.dnd.domain.SpellGroup
+import app.maximus.dnd.domain.SpellOwnership
+import app.maximus.dnd.domain.SrdClasses
 import app.maximus.chat.domain.Focus
 import app.maximus.chat.domain.ModuleContext
 import app.maximus.ui.chat.AskMaximusButton
@@ -93,7 +96,7 @@ fun CharacterSheetScreen(
     onEdit: (Long) -> Unit,
     onOpenChat: () -> Unit = {},
     startInCombat: Boolean = false
-) {
+) = DndTheme {
     var ask by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var build by remember { mutableStateOf<CharacterBuild?>(null) }
@@ -102,6 +105,7 @@ fun CharacterSheetScreen(
     var roll by remember { mutableStateOf<RollRequest?>(null) }
     var details by rememberSaveable { mutableIntStateOf(0) }
     var saveFailed by remember { mutableStateOf(false) }
+    var leveling by rememberSaveable { mutableStateOf(false) }
     val sections = rememberSaveableStateHolder()
 
     LaunchedEffect(characterId) {
@@ -132,7 +136,7 @@ fun CharacterSheetScreen(
                 onBack = onBack,
                 actions = {
                     if (build != null) AskMaximusButton(onClick = { ask = true }, compact = true)
-                    GlyphButton(Glyph.GEAR, stringResource(R.string.edit), { onEdit(characterId) })
+                    GlyphButton(Glyph.GEAR, "Edit", { onEdit(characterId) })
                 }
             )
         }
@@ -146,9 +150,9 @@ fun CharacterSheetScreen(
             return@Scaffold
         }
         val sheet = remember(b) { CharacterBuilder.build(b) }
-        val bubble by services.dnd.bubbleEnabled.collectAsState(initial = true)
         Box(Modifier.fillMaxSize().padding(padding)) {
             Column(Modifier.fillMaxSize()) {
+                SheetHero(sheet, onLevelUp = { leveling = true })
                 PrimaryScrollableTabRow(selectedTabIndex = tab, edgePadding = 12.dp) {
                     SHEET_TABS.forEachIndexed { index, label ->
                         Tab(selected = tab == index, onClick = { tab = index }, text = { Text(stringResource(label)) })
@@ -170,7 +174,7 @@ fun CharacterSheetScreen(
                         0 -> CoreTab(sheet, { roll = it }, ::update)
                         1 -> SkillsTab(sheet) { roll = it }
                         2 -> CombatTab(sheet, { roll = it }, ::update)
-                        3 -> SpellsTab(sheet) { roll = it }
+                        3 -> SpellsTab(sheet, { roll = it }, ::update)
                         else -> when (details) {
                             0 -> GearTab(sheet, ::update)
                             1 -> FeaturesTab(sheet)
@@ -179,8 +183,17 @@ fun CharacterSheetScreen(
                     }
                 }
             }
-            if (bubble && tab != 2) QuickRollBubble(services)
+            QuickRollBubble(services)
         }
+    }
+
+    val levelBuild = build
+    if (leveling && levelBuild != null) {
+        LevelUpScreen(
+            build = levelBuild,
+            onDismiss = { leveling = false },
+            onConfirm = { next -> leveling = false; update { next } }
+        )
     }
 
     roll?.let { r ->
@@ -194,9 +207,9 @@ fun CharacterSheetScreen(
         AskMaximusSheet(
             services.chat,
             AskRequest(
-                current.name.ifBlank { "Charakter" }, Focus.DND,
-                listOf("Wie optimiere ich diesen Charakter bis Stufe 20?", "Welche Zauber sollte ich vorbereiten?", "Wie spiele ich ihn im Kampf am stärksten?",
-                    "Welche Feats oder Invocations passen?", "Schreib mir einen kurzen Hintergrund"),
+                current.name.ifBlank { "Character" }, Focus.DND,
+                listOf("How do I optimise this character up to level 20?", "Which spells should I prepare today?", "How do I play this character best in combat?",
+                    "Which feats or invocations fit?", "Write me a short backstory"),
                 context = { ModuleContext.dnd(CharacterBuilder.build(current)) }
             ),
             onDismiss = { ask = false },
@@ -428,6 +441,10 @@ private fun CombatTab(s: CharacterSheet, onRoll: (RollRequest) -> Unit, update: 
                 }
             }
         }
+        if (s.spellcasting.isNotEmpty()) {
+            item { NukeCard(s, onRoll) }
+            item { MobilityCard(s) }
+        }
         if (s.resources.isNotEmpty()) {
             item {
                 DndCard(stringResource(R.string.dnd_class_resources)) {
@@ -507,77 +524,91 @@ private fun signExpr(v: Int) = if (v >= 0) "+$v" else "$v"
 
 // ---------------------------------------------------------------- Spells
 
+/**
+ * Spells split by the class that casts them. A Wizard / Warlock sees a wizard block (INT, its own DC and
+ * attack) and a warlock block (CHA, pact slots), plus the species' innate magic and off-list spells.
+ * Tapping the chip on a spell that two classes share moves it to the other class.
+ */
 @Composable
-private fun SpellsTab(s: CharacterSheet, onRoll: (RollRequest) -> Unit) {
-    val known = remember(s.build.spellKeys) {
-        s.build.spellKeys.mapNotNull { Spells.byKey[it] }.sortedWith(compareBy({ it.level }, { it.name }))
-    }
+private fun SpellsTab(s: CharacterSheet, onRoll: (RollRequest) -> Unit, update: ((CharacterBuild) -> CharacterBuild) -> Unit) {
     val homebrewSpells = s.build.homebrew.filter { it.kind == app.maximus.dnd.domain.HomebrewKind.SPELL }
     var query by rememberSaveable { mutableStateOf("") }
     var preparedOnly by rememberSaveable { mutableStateOf(false) }
+    var groupFilter by rememberSaveable { mutableStateOf<String?>(null) }
     val prepared = s.build.preparedKeys
     val searched = query.trim()
-    val shown = known.filter { (it.name.contains(searched, ignoreCase = true)) &&
-        (!preparedOnly || it.level == 0 || it.key in prepared) }
-    val homebrewShown = if (preparedOnly) emptyList() else homebrewSpells.filter { it.name.contains(searched, ignoreCase = true) }
+    val groups = s.spellGroups.filter { groupFilter == null || it.key == groupFilter }
+    val anySpells = s.spellGroups.any { it.spells.isNotEmpty() } || homebrewSpells.isNotEmpty()
+    fun visible(spell: Spell, group: SpellGroup) = spell.name.contains(searched, ignoreCase = true) &&
+        (!preparedOnly || spell.level == 0 || spell.key in prepared || group.key == SpellOwnership.SPECIES)
+    val homebrewShown = if (preparedOnly || (groupFilter != null && groupFilter != SpellOwnership.OTHER)) emptyList()
+        else homebrewSpells.filter { it.name.contains(searched, ignoreCase = true) }
 
-    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (known.isNotEmpty() || homebrewSpells.isNotEmpty()) {
+    LazyColumn(contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (anySpells) {
             item {
                 OutlinedTextField(
                     query, { query = it }, label = { Text(stringResource(R.string.dnd_spell_search)) },
                     singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
-                if (prepared.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(!preparedOnly, { preparedOnly = false }, label = { Text(stringResource(R.string.dnd_spell_all)) })
-                        FilterChip(preparedOnly, { preparedOnly = true }, label = { Text(stringResource(R.string.dnd_spell_prepared)) })
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                    if (s.spellGroups.size > 1) {
+                        FilterChip(groupFilter == null, { groupFilter = null }, label = { Text("All sources") })
+                        s.spellGroups.forEach { g ->
+                            FilterChip(groupFilter == g.key, { groupFilter = g.key }, label = { Text(g.title.removeSuffix(" spells")) })
+                        }
+                    }
+                    if (prepared.isNotEmpty()) {
+                        FilterChip(preparedOnly, { preparedOnly = !preparedOnly }, label = { Text(stringResource(R.string.dnd_spell_prepared)) })
                     }
                 }
-                if (shown.isEmpty() && homebrewShown.isEmpty()) BodyText(stringResource(R.string.dnd_spell_empty_results), muted = true)
             }
         }
-        if (s.spellcasting.isEmpty() && known.isEmpty() && homebrewSpells.isEmpty()) {
+        if (s.spellcasting.isEmpty() && !anySpells) {
             item { DndCard("Spellcasting") { BodyText("This character has no spellcasting.", muted = true) } }
         }
-        items(if (query.isBlank() && !preparedOnly) s.spellcasting else emptyList()) { block ->
-            DndCard("${block.className} spellcasting") {
-                StatRow("Ability", block.ability.name)
-                StatRow("Spell save DC", "${block.saveDc}", emphasise = true)
-                Row(
-                    modifier = Modifier.fillMaxWidth()
-                        .clickable { onRoll(RollRequest("${block.className} spell attack", block.attackBonus)) }
-                        .padding(vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Spell attack (tap to roll)", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text(sign(block.attackBonus), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                }
-                StatRow("Cantrips known", "${block.cantripsKnown}")
-                block.spellsKnown?.let { StatRow("Spells known", "$it") }
-                block.spellsPrepared?.let { StatRow("Spells prepared", "$it") }
-            }
-        }
-        if (query.isBlank() && !preparedOnly) item {
-            DndCard("Spell slots") {
-                val slots = s.spellSlots
-                if (slots.all { it == 0 } && s.pactSlots.first == 0) {
-                    BodyText("No spell slots.", muted = true)
-                } else {
-                    slots.forEachIndexed { i, n -> if (n > 0) StatRow("Level ${i + 1}", "$n") }
-                    if (s.pactSlots.first > 0) {
-                        StatRow("Pact magic", "${s.pactSlots.first} × level ${s.pactSlots.second}", emphasise = true)
+        if (query.isBlank() && !preparedOnly && groupFilter == null) item { SlotsCard(s) }
+        groups.forEach { group ->
+            val shown = group.spells.filter { visible(it, group) }
+            val block = s.spellcasting.firstOrNull { it.classKey == group.key }
+            if (shown.isEmpty() && query.isNotBlank()) return@forEach
+            item(key = "group-${group.key}") {
+                DndCard(group.title) {
+                    if (group.note.isNotBlank()) BodyText(group.note, muted = true)
+                    Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        group.ability?.let { StatBox("Ability", it.short, modifier = Modifier.weight(1f)) }
+                        group.saveDc?.let { StatBox("Save DC", "$it", modifier = Modifier.weight(1f)) }
+                        group.attackBonus?.let { atk ->
+                            StatBox("Attack", sign(atk), "tap to roll", modifier = Modifier.weight(1f)) {
+                                onRoll(RollRequest("${group.title.removeSuffix(" spells")} spell attack", atk))
+                            }
+                        }
                     }
-                }
-            }
-        }
-        if (shown.isNotEmpty()) {
-            val byLevel = shown.groupBy { it.level }.toSortedMap()
-            byLevel.forEach { (level, spells) ->
-                item {
-                    DndCard(if (level == 0) "Cantrips" else "Level $level spells") {
-                        spells.forEach { spell -> SpellRow(spell, spell.key in s.build.preparedKeys, onRoll) }
+                    if (block != null) {
+                        val mine = group.spells
+                        val cantrips = mine.count { it.level == 0 }
+                        val leveled = mine.count { it.level > 0 }
+                        StatRow("Cantrips", "$cantrips / ${block.cantripsKnown}", emphasise = cantrips > block.cantripsKnown)
+                        block.spellsKnown?.let { StatRow("Spells known", "$leveled / $it", emphasise = leveled > it) }
+                        block.spellsPrepared?.let { StatRow("Can prepare", "$it  (marked: ${mine.count { sp -> sp.level > 0 && sp.key in prepared }})") }
+                        if (block.classKey == "warlock" && s.pactSlots.first > 0) {
+                            StatRow("Pact slots", "${s.pactSlots.first} × level ${s.pactSlots.second} (short rest)", emphasise = true)
+                        }
+                    }
+                    if (shown.isEmpty()) BodyText(if (group.spells.isEmpty()) "No spells assigned yet. Add them in the editor." else stringResource(R.string.dnd_spell_empty_results), muted = true)
+                    shown.groupBy { it.level }.toSortedMap().forEach { (level, spells) ->
+                        Text(
+                            if (level == 0) "Cantrips" else "Level $level",
+                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)
+                        )
+                        spells.forEach { spell ->
+                            val others = if (group.key == SpellOwnership.SPECIES) emptyList()
+                                else SpellOwnership.candidates(s.build, spell).filter { it != group.key }
+                            SpellRow(spell, spell.key in prepared || group.key == SpellOwnership.SPECIES, onRoll, others) { target ->
+                                update { it.copy(spellClasses = it.spellClasses + (spell.key to target)) }
+                            }
+                        }
                     }
                 }
             }
@@ -596,7 +627,25 @@ private fun SpellsTab(s: CharacterSheet, onRoll: (RollRequest) -> Unit) {
 }
 
 @Composable
-private fun SpellRow(spell: Spell, prepared: Boolean, onRoll: (RollRequest) -> Unit) {
+private fun SlotsCard(s: CharacterSheet) {
+    DndCard("Spell slots") {
+        val slots = s.spellSlots
+        if (slots.all { it == 0 } && s.pactSlots.first == 0) {
+            BodyText("No spell slots.", muted = true)
+        } else {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                slots.forEachIndexed { i, n -> if (n > 0) StatBox("Level ${i + 1}", "$n", modifier = Modifier.width(76.dp)) }
+                if (s.pactSlots.first > 0) StatBox("Pact", "${s.pactSlots.first}×${s.pactSlots.second}", "short rest", modifier = Modifier.width(96.dp))
+            }
+            if (s.pactSlots.first > 0 && slots.any { it > 0 }) {
+                BodyText("Multiclass rule: pact slots and spell slots are interchangeable — any of your spells can use either.", muted = true)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpellRow(spell: Spell, prepared: Boolean, onRoll: (RollRequest) -> Unit, moveTo: List<String> = emptyList(), onMove: (String) -> Unit = {}) {
     var open by remember(spell.key) { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -608,7 +657,8 @@ private fun SpellRow(spell: Spell, prepared: Boolean, onRoll: (RollRequest) -> U
             listOfNotNull(
                 spell.castingTime, spell.range, spell.components, spell.duration,
                 if (spell.concentration) "concentration" else null,
-                if (spell.ritual) "ritual" else null
+                if (spell.ritual) "ritual" else null,
+                if (spell.source == app.maximus.dnd.domain.ContentSource.HOMEBREW) "homebrew" else null
             ).joinToString(" · "),
             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline,
             modifier = Modifier.padding(start = 20.dp)
@@ -616,11 +666,12 @@ private fun SpellRow(spell: Spell, prepared: Boolean, onRoll: (RollRequest) -> U
         if (open) {
             BodyText(spell.text, modifier = Modifier.padding(start = 20.dp))
             val dice = Regex("\\d+d\\d+").findAll(spell.text).map { it.value }.distinct().take(3).toList()
-            if (dice.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(start = 20.dp, top = 4.dp)) {
-                    dice.forEach { d ->
-                        AssistChip(onClick = { onRoll(RollRequest("${spell.name} — $d", rawExpression = d)) }, label = { Text("Roll $d") })
-                    }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(start = 20.dp, top = 4.dp)) {
+                dice.forEach { d ->
+                    AssistChip(onClick = { onRoll(RollRequest("${spell.name} — $d", rawExpression = d)) }, label = { Text("Roll $d") })
+                }
+                moveTo.forEach { k ->
+                    AssistChip(onClick = { onMove(k) }, label = { Text("Cast as ${SrdClasses.byKey[k]?.name ?: k}") })
                 }
             }
         }

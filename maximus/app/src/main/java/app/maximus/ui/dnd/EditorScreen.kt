@@ -82,7 +82,7 @@ fun skillName(s: Skill): String = s.name.split('_').joinToString(" ") { part ->
 }
 
 @Composable
-fun CharacterEditorScreen(services: AppServices, characterId: Long, onBack: () -> Unit, onOpenSheet: (Long) -> Unit) {
+fun CharacterEditorScreen(services: AppServices, characterId: Long, onBack: () -> Unit, onOpenSheet: (Long) -> Unit) = DndTheme {
     val scope = rememberCoroutineScope()
     var build by remember { mutableStateOf<CharacterBuild?>(null) }
     var loaded by remember { mutableStateOf(false) }

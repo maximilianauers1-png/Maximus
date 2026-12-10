@@ -49,7 +49,7 @@ fun DndHubScreen(
     onOpenSheet: (Long, Boolean) -> Unit,
     onEditCharacter: (Long) -> Unit,
     onOpenChat: () -> Unit = {}
-) {
+) = DndTheme {
     var ask by remember { mutableStateOf(false) }
     var area by rememberSaveable { mutableStateOf(DndArea.TABLE) }
     var tools by rememberSaveable { mutableStateOf(false) }
@@ -57,7 +57,6 @@ fun DndHubScreen(
     var combatTab by rememberSaveable { mutableIntStateOf(0) }
     val content = rememberSaveableStateHolder()
     val scope = rememberCoroutineScope()
-    val bubble by services.dnd.bubbleEnabled.collectAsState(initial = true)
     val characters by services.dnd.characters.collectAsState(initial = emptyList())
     val initiative by services.dnd.initiative.collectAsState(initial = null)
 
@@ -72,8 +71,8 @@ fun DndHubScreen(
 
     Scaffold(
         topBar = {
-            val title = if (area == DndArea.TABLE && tools) R.string.dnd_table_advanced else R.string.module_dnd
-            MaximusTopBar(stringResource(title), stepBack) { AskMaximusButton(onClick = { ask = true }) }
+            val title = if (area == DndArea.TABLE && tools) stringResource(R.string.dnd_table_advanced) else "Dungeons & Dragons"
+            MaximusTopBar(title, stepBack) { AskMaximusButton(onClick = { ask = true }) }
         },
         bottomBar = {
             NavigationBar {
@@ -129,16 +128,17 @@ fun DndHubScreen(
                     DndArea.RULES -> content.SaveableStateProvider("rules") { ReferenceTab() }
                 }
             }
-            if (bubble && (area == DndArea.CHARACTERS || area == DndArea.RULES)) QuickRollBubble(services)
+            // The dice tray is part of the table: always available, on every D&D screen.
+            QuickRollBubble(services)
         }
     }
     if (ask) {
         AskMaximusSheet(
             services.chat,
             AskRequest(
-                stringResource(R.string.module_dnd), Focus.DND,
-                listOf("Wie funktioniert Konzentration genau?", "Sorlock oder Sorcadin: Was passt zu meiner Gruppe?",
-                    "Gib mir eine Encounter-Idee für Stufe 5", "Welche Invocations lohnen sich für einen Hexblade?", "Erkläre mir Grappling"),
+                "Dungeons & Dragons", Focus.DND,
+                listOf("How exactly does concentration work?", "How do I get the most out of Azanael's fire spells?",
+                    "Give me an encounter idea for level 5", "Which teleport spells should a wizard prepare?", "Explain grappling"),
                 context = { services.chat.dndContext() }
             ),
             onDismiss = { ask = false },

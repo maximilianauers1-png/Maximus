@@ -274,6 +274,12 @@ object SupplementFeats {
             abilityChoice = listOf(Ability.WIS), abilityAmount = 1, source = SUP),
         Feat("elemental_adept", "Elemental Adept", "Ability to cast a spell",
             "Choose acid, cold, fire, lightning or thunder: your spells ignore resistance to it, and damage dice of 1 count as 2.", source = SUP),
+        Feat("flames_of_phlegethos", "Flames of Phlegethos", "Tiefling",
+            "+1 INT or CHA. When you roll fire damage for a spell, reroll any 1s (you must use the new roll). Whenever you cast a spell that deals fire damage, flames wreathe you until the end of your next turn: bright light 30 ft, and a creature within 5 ft that hits you with a melee attack takes 1d4 fire. " +
+                "With Elemental Adept (Fire) a rerolled 1 still counts as 2: a d6 averages 3.94 instead of 3.5.",
+            abilityChoice = listOf(Ability.INT, Ability.CHA), abilityAmount = 1, source = SUP),
+        Feat("elemental_adept_fire", "Elemental Adept (Fire)", "Ability to cast a spell",
+            "Your spells ignore resistance to fire, and every fire damage die that rolls a 1 counts as a 2. The sheet's fire calculator uses the raised die mean (d6: 3.67, d8: 4.63, d10: 5.6).", source = SUP),
         Feat("spell_sniper", "Spell Sniper", "Ability to cast a spell",
             "Double the range of attack spells, ignore half and three-quarters cover, learn one attack cantrip.", source = SUP),
         Feat("great_weapon_master", "Great Weapon Master", "—",

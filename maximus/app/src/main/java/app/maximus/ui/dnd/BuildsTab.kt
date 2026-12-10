@@ -97,7 +97,7 @@ fun BuildsTab(services: AppServices, onEdit: (Long) -> Unit) {
                     onClick = {
                         scope.launch {
                             val b = BuildGuides.buildAt(guide, level)
-                            val id = services.dnd.saveCharacter(0L, "${guide.name} $level", summaryOf(CharacterBuilder.build(b)), DndCodec.encode(b))
+                            val id = services.dnd.saveCharacter(0L, guide.characterName ?: "${guide.name} $level", summaryOf(CharacterBuilder.build(b)), DndCodec.encode(b))
                             onEdit(id)
                         }
                     },

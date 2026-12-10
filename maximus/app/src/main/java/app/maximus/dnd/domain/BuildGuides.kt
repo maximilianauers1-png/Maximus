@@ -17,6 +17,20 @@ data class AsiChoice(val featKey: String? = null, val bonuses: Map<Ability, Int>
 
 data class GuideSection(val title: String, val text: String)
 
+/** Roleplay defaults a guide writes into a new character (only Azanael has one so far). */
+data class GuideStory(
+    val alignment: String = "",
+    val personality: String = "",
+    val ideals: String = "",
+    val bonds: String = "",
+    val flaws: String = "",
+    val appearance: String = "",
+    val backstory: String = "",
+    val homebrew: List<HomebrewEntry> = emptyList(),
+    val portrait: String = "",
+    val portraitTint: Int = 0
+)
+
 data class BuildGuide(
     val key: String,
     val name: String,
@@ -42,7 +56,12 @@ data class BuildGuide(
     val shield: Boolean,
     val weapon: String,
     val skills: Set<Skill>,
-    val sections: List<GuideSection>
+    val sections: List<GuideSection>,
+    /** Name for created characters; defaults to the guide name. */
+    val characterName: String? = null,
+    /** Spells that sit on several class lists: which class learns them (spell key to class key). */
+    val spellClasses: Map<String, String> = emptyMap(),
+    val story: GuideStory? = null
 )
 
 /**
@@ -210,7 +229,7 @@ object BuildGuides {
         )
     )
 
-    val all: List<BuildGuide> = listOf(nuclearWizard, sorcadin, sorlock)
+    val all: List<BuildGuide> = listOf(AzanaelGuide.guide, nuclearWizard, sorcadin, sorlock)
     val byKey = all.associateBy { it.key }
 
     /** Class levels at character level [level], in the order the classes were first taken. */
@@ -245,8 +264,9 @@ object BuildGuides {
         val spells = guide.spellPlan.filter { it.first <= L }.map { it.second }.filter { it in Spells.byKey }
         val armor = guide.armorByLevel.lastOrNull { it.first <= L }?.second ?: "No armour"
         val paladinStyle = classes.any { it.classKey == "paladin" && it.level >= 2 } || classes.any { it.classKey == "fighter" }
+        val story = guide.story
         return CharacterBuild(
-            name = guide.name,
+            name = guide.characterName ?: guide.name,
             raceKey = guide.raceKey,
             classes = classes,
             backgroundKey = guide.backgroundKey,
@@ -265,7 +285,19 @@ object BuildGuides {
             fightingStyles = if (paladinStyle) guide.fightingStyles else emptySet(),
             spellKeys = spells.toSet(),
             preparedKeys = spells.filter { (Spells.byKey[it]?.level ?: 0) > 0 }.toSet(),
-            notes = "Created from the ${guide.name} build guide (${guide.tagline})."
+            spellClasses = guide.spellClasses.filterKeys { it in spells },
+            notes = "Created from the ${guide.name} build guide (${guide.tagline}).",
+            guideKey = guide.key,
+            alignment = story?.alignment.orEmpty(),
+            personality = story?.personality.orEmpty(),
+            ideals = story?.ideals.orEmpty(),
+            bonds = story?.bonds.orEmpty(),
+            flaws = story?.flaws.orEmpty(),
+            appearance = story?.appearance.orEmpty(),
+            backstory = story?.backstory.orEmpty(),
+            homebrew = story?.homebrew.orEmpty(),
+            portrait = story?.portrait.orEmpty(),
+            portraitTint = story?.portraitTint ?: 0
         )
     }
 
@@ -293,12 +325,14 @@ object BuildGuides {
         val critMin = if (curse) 19 else 20
         val cursePb = if (curse) prof.toDouble() else 0.0
         return when (guide.key) {
-            "nuclear_wizard" -> {
+            "nuclear_wizard", AzanaelGuide.KEY -> {
                 val int = s.modifiers.getValue(Ability.INT)
                 val wiz = b.levelOf("wizard")
                 val atk = prof + int
                 val empowered = if (wiz >= 10) int.toDouble() else 0.0
-                val sustained = DprMath.attack(atk, ac, DprMath.dice(n, 10), cursePb + empowered, critMin)
+                val adept = "elemental_adept_fire" in b.featKeys
+                val reroll = "flames_of_phlegethos" in b.featKeys
+                val sustained = DprMath.attack(atk, ac, n * NukeMath.dieMean(10, adept, reroll), cursePb + empowered, critMin)
                 val slots = slotList(s)
                 fun mm(slot: Int, maximised: Boolean): Double = (slot + 2) * ((if (maximised) 4.0 else 2.5) + 1 + cursePb + empowered)
                 val first = slots.firstOrNull() ?: 0

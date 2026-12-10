@@ -26,7 +26,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.maximus.ui.components.Hairline
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import kotlin.math.max
 
 /** Signed modifier, e.g. "+3" or "-1". */
@@ -44,8 +49,18 @@ fun DndCard(title: String, modifier: Modifier = Modifier, content: @Composable (
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
-            Hairline(Modifier.padding(top = 8.dp, bottom = 8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.padding(end = 10.dp).width(4.dp).height(20.dp)
+                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp))
+                )
+                Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            }
+            Box(
+                Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 10.dp).height(1.dp).background(
+                    Brush.horizontalGradient(listOf(MaterialTheme.colorScheme.primary.copy(alpha = 0.7f), MaterialTheme.colorScheme.outlineVariant, Color.Transparent))
+                )
+            )
             content()
         }
     }

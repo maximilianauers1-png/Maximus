@@ -21,9 +21,12 @@ object SpellAttacks {
     )
 
     /** Spell attack bonus of the best caster class whose list holds [spell] (fallback: best overall). */
-    private fun blockFor(spell: Spell?, casting: List<SpellcastingBlock>): SpellcastingBlock? =
-        casting.filter { spell == null || it.classKey in spell.classes }.maxByOrNull { it.attackBonus }
+    private fun blockFor(b: CharacterBuild, spell: Spell?, casting: List<SpellcastingBlock>): SpellcastingBlock? {
+        val owner = spell?.let { SpellOwnership.classFor(b, it) }
+        return casting.firstOrNull { it.classKey == owner }
+            ?: casting.filter { spell == null || it.classKey in spell.classes }.maxByOrNull { it.attackBonus }
             ?: casting.maxByOrNull { it.attackBonus }
+    }
 
     fun lines(
         b: CharacterBuild, mods: Map<Ability, Int>, prof: Int,
@@ -32,7 +35,7 @@ object SpellAttacks {
         val n = tier(b.totalLevel)
         val out = ArrayList<AttackLine>()
         if ("eldritch_blast" in b.spellKeys) {
-            val block = blockFor(Spells.byKey["eldritch_blast"], casting)
+            val block = blockFor(b, Spells.byKey["eldritch_blast"], casting)
             val atk = block?.attackBonus ?: (prof + mods.getValue(Ability.CHA))
             val agonizing = "agonizing_blast" in b.invocationKeys
             val flat = if (agonizing) mods.getValue(Ability.CHA) else 0
@@ -53,7 +56,7 @@ object SpellAttacks {
         for (c in RANGED) {
             if (c.key !in b.spellKeys) continue
             val spell = Spells.byKey[c.key]
-            val atk = blockFor(spell, casting)?.attackBonus ?: continue
+            val atk = blockFor(b, spell, casting)?.attackBonus ?: continue
             out += AttackLine(spell?.name ?: c.key, atk, "${n}d${c.die}", c.type, n * (c.die + 1) / 2.0, "spell attack", c.range)
         }
         // Blade cantrips: a normal melee weapon attack with bonus damage from the spell.
@@ -73,7 +76,7 @@ object SpellAttacks {
             }
             if ("green_flame_blade" in b.spellKeys) {
                 val extra = n - 1
-                val spellMod = blockFor(Spells.byKey["green_flame_blade"], casting)?.let { mods.getValue(it.ability) } ?: 0
+                val spellMod = blockFor(b, Spells.byKey["green_flame_blade"], casting)?.let { mods.getValue(it.ability) } ?: 0
                 val dmg = melee.damage + if (extra > 0) " + ${extra}d8" else ""
                 val leap = (if (extra > 0) "${extra}d8" else "") + if (spellMod != 0) sign(spellMod) else ""
                 out += AttackLine(
